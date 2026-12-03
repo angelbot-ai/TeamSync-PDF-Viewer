@@ -550,6 +550,8 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
       }),
       bus.on<{ tool: string | null }>('action-tool-changed', (d) => bus.emit('toolChanged', { tool: d?.tool ?? null })),
       bus.on('action-print', async () => {
+        // Withheld by the host: no route (menu, instance.print(), a custom button) may print.
+        if (latest.current.allowPrint === false) return;
         try {
           const data = await instance.getFileData();
           await printPdfBytes(data, { title: latest.current.fileName });
@@ -559,6 +561,8 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
         }
       }),
       bus.on('action-download', async () => {
+        // Withheld by the host: no route (menu, Save As, a filled form's export) may save the file.
+        if (latest.current.allowDownload === false) return;
         try {
           let data = signedBytesRef.current;
           if (data) signedBytesRef.current = null; // consume the freshly signed bytes
@@ -930,10 +934,10 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
             onZoomOut={() => setScale((s) => calculateNextZoomOut(s))}
             onZoomSet={(s) => setScale(clampScale(s))}
             onOpenFile={openFilePicker}
-            onDownload={() => bus.emit('action-download')}
+            onDownload={props.allowDownload === false ? undefined : () => bus.emit('action-download')}
             onFullScreen={toggleFullscreen}
-            onSaveAs={() => bus.emit('action-download')}
-            onPrint={() => bus.emit('action-print')}
+            onSaveAs={props.allowDownload === false ? undefined : () => bus.emit('action-download')}
+            onPrint={props.allowPrint === false ? undefined : () => bus.emit('action-print')}
             onOpenSettings={() => setIsSettingsOpen(true)}
             onOpenAbout={() => setIsAboutModalOpen(true)}
             onOpenSidebarTab={openSidebarTab}
@@ -1036,7 +1040,7 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
             onLinkClick={onLinkClick}
             formManager={formManager}
             setActiveTab={handleSetActiveTab}
-            onDownloadFilledPdf={() => bus.emit('action-download')}
+            onDownloadFilledPdf={props.allowDownload === false ? undefined : () => bus.emit('action-download')}
             highlightedRoleId={highlightedRoleId}
           />
         </div>

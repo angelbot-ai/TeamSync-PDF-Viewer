@@ -187,6 +187,17 @@ export interface WebViewerOptions {
   /** Shorthand for "no annotation/redaction editing at all". */
   readOnly?: boolean;
   /**
+   * Whether the user may print the document (default true). When false, Print is disabled in the menu and
+   * `instance.print()` / any `action-print` is ignored. A host withholds it when the document may be viewed but not
+   * taken out (e.g. a controlled document whose header and footer are not in place yet).
+   */
+  allowPrint?: boolean;
+  /**
+   * Whether the user may save the file from the viewer (default true): Download, Save As and a filled form's export.
+   * When false they are disabled and any `action-download` is ignored.
+   */
+  allowDownload?: boolean;
+  /**
    * Current logged-in user details passed by the host application (name, email, role, etc.).
    * If user has a `role` property, the viewer automatically activates that role for form filling.
    */

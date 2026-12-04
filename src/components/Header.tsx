@@ -28,9 +28,11 @@ interface HeaderProps {
   onZoomOut: () => void;
   onZoomSet: (scale: number) => void;
   onOpenFile?: () => void;
-  onDownload: () => void;
+  /** Absent when the host does not allow saving the file: Download is shown disabled. */
+  onDownload?: () => void;
   onFullScreen: () => void;
-  onSaveAs: () => void;
+  /** Absent when the host does not allow saving the file: Save As is shown disabled. */
+  onSaveAs?: () => void;
   onPrint?: () => void;
   onOpenSettings: () => void;
   onOpenAbout: () => void;
@@ -127,9 +129,9 @@ export default function Header({
                 {onOpenFile && (
                   <MenuOption icon={<FolderOpen size={16} />} label="Open PDF..." onClick={() => { onOpenFile(); setIsMenuOpen(false); }} />
                 )}
-                <MenuOption icon={<Download size={16} />} label="Download" onClick={() => { onDownload(); setIsMenuOpen(false); }} />
+                <MenuOption icon={<Download size={16} />} label="Download" disabled={!onDownload} onClick={() => { onDownload?.(); setIsMenuOpen(false); }} />
                 <MenuOption icon={<Maximize size={16} />} label="Enter Full Screen" onClick={() => { onFullScreen(); setIsMenuOpen(false); }} />
-                <MenuOption icon={<Save size={16} />} label="Save As" onClick={() => { onSaveAs(); setIsMenuOpen(false); }} />
+                <MenuOption icon={<Save size={16} />} label="Save As" disabled={!onSaveAs} onClick={() => { onSaveAs?.(); setIsMenuOpen(false); }} />
                 <MenuOption icon={<Printer size={16} />} label="Print" disabled={!onPrint} onClick={() => { onPrint?.(); setIsMenuOpen(false); }} />
                 <div style={{ height: '1px', backgroundColor: 'var(--border-color)', margin: '4px 0' }} />
                 <MenuOption icon={<Layers size={16} color="#0284c7" />} label="Compare PDF (Demo)" onClick={() => { window.dispatchEvent(new CustomEvent('action-start-compare', { detail: { docA: '/sample_v1.pdf', docB: '/sample_v2.pdf', options: { mode: 'side-by-side' } } })); setIsMenuOpen(false); }} />

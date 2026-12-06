@@ -3,7 +3,8 @@
  * © 2026 AngelBot Ai Pvt Ltd. All rights reserved.
  * Real pdf.js on real sealed PDFs. The fixtures were sealed the way teamsync-signing-service seals (PDFBox 3
  * `addSignature` with an invisible "Signature1" field, saved incrementally) with a throwaway self-signed test
- * certificate. Before 2.4.1 the seal's field was ingested as a signature still to sign ("1 due").
+ * certificate; sealed-separate-widget.pdf signs an existing field "Approval" whose widget is a separate object.
+ * Before 2.4.1 a signed field was ingested as a signature still to sign ("1 due").
  */
 
 import { readFileSync } from 'node:fs';
@@ -52,6 +53,22 @@ describe('sealed PDFs through real pdf.js', () => {
         .toEqual(['Approver2', 'Signature1']);
       const { fields } = await extractAcroFormFields(doc);
       expect(fields.map((f) => [f.name, f.type])).toEqual([['Approver2', 'signature']]);
+    } finally {
+      await close();
+    }
+  }, 30_000);
+
+  it('a signed field whose widget is a separate object (the signature names the field, the page has its widget)', async () => {
+    const { doc, close } = await open('sealed-separate-widget.pdf');
+    try {
+      // The signature's ref is the field, not the widget the page lists: a ref match alone would miss it.
+      const sigRef = (await doc.getSignatures())?.[0]?.id.split(':')[0];
+      const widgets = await (await doc.getPage(1)).getAnnotations({ intent: 'display' });
+      expect(widgets.some((w: any) => w.id === sigRef)).toBe(false);
+
+      expect((await extractAcroFormFields(withoutSignatureCall(doc))).fields.map((f) => f.name).sort())
+        .toEqual(['Approval', 'Approver2']);
+      expect((await extractAcroFormFields(doc)).fields.map((f) => f.name)).toEqual(['Approver2']);
     } finally {
       await close();
     }

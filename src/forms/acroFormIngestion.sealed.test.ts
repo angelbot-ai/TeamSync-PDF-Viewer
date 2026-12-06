@@ -62,6 +62,17 @@ describe('sealed signature fields', () => {
     expect((await extractAcroFormFields(pdf)).fields).toEqual([]);
   });
 
+  it('a signed field next to an unsigned field ending in the same name: only the signed one is dropped', async () => {
+    const pdf = doc(
+      [
+        { id: '15R', fieldName: 'Signature1', fieldType: 'Sig' },
+        { id: '16R', fieldName: 'x.Signature1', fieldType: 'Sig' },
+      ],
+      async () => [signed('15R', 'Signature1')]
+    );
+    expect((await extractAcroFormFields(pdf)).fields.map((f) => f.name)).toEqual(['x.Signature1']);
+  });
+
   it('a PDF without a signature field never asks pdf.js for signatures', async () => {
     const getSignatures = vi.fn(async () => []);
     const pdf = doc([{ id: '17R', fieldName: 'Remarks', fieldType: 'Tx' }], getSignatures);
@@ -98,22 +109,42 @@ describe('sealed signature fields', () => {
 describe('withoutSealedSignatureFields', () => {
   const field = (id: string, name: string, type: FormField['type'] = 'signature'): FormField =>
     ({ id, name, type, pageIndex: 1, x: 0, y: 0, width: 10, height: 10 }) as FormField;
+  const names = (pairs: Record<string, string>) => new Map(Object.entries(pairs));
 
-  it('a field whose widget is a separate object is matched by its name', () => {
+  it('a field whose widget is a separate object: matched through the full name pdf.js gives the signed ref', () => {
     const fields = [field('30R', 'approval.Signature1'), field('31R', 'Signature2')];
-    const out = withoutSealedSignatureFields(fields, {}, [{ ref: '29R', name: 'Signature1' }]);
+    const out = withoutSealedSignatureFields(fields, {}, ['29R'],
+      names({ '29R': 'approval.Signature1', '30R': 'approval.Signature1', '31R': 'Signature2' }));
     expect(out.fields.map((f) => f.name)).toEqual(['Signature2']);
   });
 
-  it('an ambiguous name never hides a field (an unsigned field must stay signable)', () => {
-    const fields = [field('30R', 'a.Signature1'), field('31R', 'Signature1')];
-    const out = withoutSealedSignatureFields(fields, {}, [{ ref: '29R', name: 'Signature1' }]);
-    expect(out.fields).toHaveLength(2);
+  it('a different field that only shares the partial name is never dropped, even when the signed widget is missing', () => {
+    // The signed field "parent.Sig1" (29R) has no ingested widget; the unsigned top-level "Sig1" must stay signable.
+    const fields = [field('31R', 'Sig1')];
+    const out = withoutSealedSignatureFields(fields, {}, ['29R'], names({ '29R': 'parent.Sig1', '31R': 'Sig1' }));
+    expect(out.fields.map((f) => f.name)).toEqual(['Sig1']);
   });
 
-  it('a non-signature field with the sealed name is never dropped', () => {
+  it('two signed fields with the same partial name under different parents: both dropped, an unsigned one kept', () => {
+    const fields = [field('30R', 'A.Sig'), field('41R', 'B.Sig'), field('51R', 'C.Sig')];
+    const out = withoutSealedSignatureFields(fields, {}, ['29R', '40R'],
+      names({ '29R': 'A.Sig', '30R': 'A.Sig', '40R': 'B.Sig', '41R': 'B.Sig', '50R': 'C.Sig', '51R': 'C.Sig' }));
+    expect(out.fields.map((f) => f.name)).toEqual(['C.Sig']);
+  });
+
+  it('a ref with a generation number matches exactly', () => {
+    const fields = [field('15R2', 'Signature1'), field('15R', 'Signature2')];
+    expect(withoutSealedSignatureFields(fields, {}, ['15R2']).fields.map((f) => f.name)).toEqual(['Signature2']);
+  });
+
+  it('without the field map (no getFieldObjects) only the ref matches: a separate widget stays offered', () => {
+    const fields = [field('30R', 'approval.Signature1')];
+    expect(withoutSealedSignatureFields(fields, {}, ['29R']).fields).toHaveLength(1);
+  });
+
+  it('a non-signature field with the signed name is never dropped', () => {
     const fields = [field('17R', 'Signature1', 'text')];
-    const out = withoutSealedSignatureFields(fields, { Signature1: 'x' }, [{ ref: '15R', name: 'Signature1' }]);
+    const out = withoutSealedSignatureFields(fields, { Signature1: 'x' }, ['15R'], names({ '15R': 'Signature1' }));
     expect(out.fields).toHaveLength(1);
     expect(out.values).toEqual({ Signature1: 'x' });
   });

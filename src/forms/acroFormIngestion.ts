@@ -27,11 +27,14 @@ export async function extractAcroFormFields(
   if (!pdfDoc) return { fields, values };
 
   let candidatePages: Set<number> | null = null;
+  // Kept for the sealed-signature check: pdf.js files every field object under its full name.
+  let fieldObjectsSeen: unknown = null;
 
   // Item 8a: Cheaply check if the document catalog has an /AcroForm entry
   if (typeof pdfDoc.getFieldObjects === 'function') {
     try {
       const fieldObjects = await pdfDoc.getFieldObjects();
+      fieldObjectsSeen = fieldObjects;
       // null / undefined means catalog has no /AcroForm dictionary — 0 page reads needed!
       if (fieldObjects === null || fieldObjects === undefined) {
         return { fields, values };
@@ -208,5 +211,89 @@ export async function extractAcroFormFields(
     }
   }
 
+  // Only a PDF with a signature field asks pdf.js for its signatures (one worker round trip).
+  if (!options?.isCancelled?.() && fields.some((f) => f.type === 'signature')) {
+    const sealedRefs = await readSealedSignatureRefs(pdfDoc);
+    if (sealedRefs.length > 0) {
+      return withoutSealedSignatureFields(fields, values, sealedRefs, fullNamesByRef(fieldObjectsSeen));
+    }
+  }
   return { fields, values };
+}
+
+/**
+ * The object refs (pdf.js ids such as "15R") of the PDF's signature fields that already hold a signature (a /V
+ * signature dictionary with a sane byte range and contents), from pdf.js `getSignatures()`. pdf.js clears every
+ * signature field's value before it reaches the viewer, so this is the only per-field signal. It says the field is
+ * filled, not that the signature is valid: nothing here may be shown as "verified". Empty when the PDF has none, or
+ * the pdf.js build lacks the call (before 6.x), or the call fails.
+ */
+async function readSealedSignatureRefs(pdfDoc: any): Promise<string[]> {
+  if (typeof pdfDoc?.getSignatures !== 'function') return [];
+  try {
+    const signatures = await pdfDoc.getSignatures();
+    if (!Array.isArray(signatures)) return [];
+    // An entry id is "<field ref>:<byte range>"; an inline (unreferenced) field gives "inline", which matches nothing.
+    return signatures
+      .map((s: any) => (typeof s?.id === 'string' ? s.id.split(':')[0] : ''))
+      .filter((ref: string) => ref !== '');
+  } catch (err) {
+    console.warn('[teamsync-pdf-viewer] doc.getSignatures() failed; signature fields are shown as fillable:', err);
+    return [];
+  }
+}
+
+/**
+ * Per field object ref, its full name, from pdf.js `getFieldObjects()`: pdf.js walks the form's field tree and files
+ * every field object (a field and each of its widgets) under the field's full name (parent names joined with ".").
+ */
+function fullNamesByRef(fieldObjects: unknown): Map<string, string> {
+  const names = new Map<string, string>();
+  const entries: Array<[unknown, unknown]> =
+    fieldObjects instanceof Map
+      ? Array.from(fieldObjects.entries())
+      : fieldObjects && typeof fieldObjects === 'object'
+      ? Object.entries(fieldObjects as Record<string, unknown>)
+      : [];
+  for (const [name, items] of entries) {
+    if (typeof name !== 'string' || !Array.isArray(items)) continue;
+    for (const item of items) {
+      if (typeof item?.id === 'string') names.set(item.id, name.trim());
+    }
+  }
+  return names;
+}
+
+/**
+ * A signed signature field is part of the signed content, not a field to fill: it is dropped from the form, so it is
+ * never offered for signing, never counted as due, and nothing is drawn over the seal (the page renders the seal's
+ * own appearance). A form field is dropped when it is the signed field itself (a field that is its own widget, the
+ * usual case: same object ref), or when its full name is the signed field's full name as pdf.js resolves it from the
+ * signed field's object ref (a field whose widgets are separate objects; widgets carry their field's full name).
+ * The viewer never compares partial names (/T), so a different field that merely shares one is not dropped. Only a
+ * malformed field tree that makes pdf.js give two fields the same full name (duplicate full names, or /Fields listing
+ * a child without its parent) could merge them; ingestion already shows one field per full name.
+ */
+export function withoutSealedSignatureFields(
+  fields: FormField[],
+  values: FormDataRecord,
+  sealedRefs: string[],
+  fullNameByRef: Map<string, string> = new Map()
+): { fields: FormField[]; values: FormDataRecord } {
+  const refs = new Set(sealedRefs);
+  const names = new Set<string>();
+  for (const ref of sealedRefs) {
+    const name = fullNameByRef.get(ref);
+    if (name) names.add(name);
+  }
+  const drop = new Set(
+    fields.filter((f) => f.type === 'signature' && (refs.has(f.id) || names.has(f.name))).map((f) => f.id)
+  );
+  if (drop.size === 0) return { fields, values };
+  const kept = fields.filter((f) => !drop.has(f.id));
+  const keptValues: FormDataRecord = { ...values };
+  for (const f of fields) {
+    if (drop.has(f.id)) delete keptValues[f.name];
+  }
+  return { fields: kept, values: keptValues };
 }

@@ -95,7 +95,13 @@ describe('click-to-place signature tool', () => {
         </ViewerBusContext.Provider>,
       );
     });
-    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    // Wait for the pages' overlays rather than a fixed delay: a cold first test on a slow CI runner renders later
+    // (a fixed 50 ms clicked a page that was not there yet).
+    for (let i = 0; i < 100; i += 1) {
+      if (container.querySelector('#pdf-page-1 svg') && container.querySelector('#pdf-page-2 svg')) break;
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    }
+    expect(container.querySelector('#pdf-page-2 svg'), 'page 2 rendered').not.toBeNull();
   }
 
   const arm = async () => { await act(async () => { bus.emit('action-set-tool', { tool: 'signature' }); }); };

@@ -270,7 +270,9 @@ function fullNamesByRef(fieldObjects: unknown): Map<string, string> {
  * own appearance). A form field is dropped when it is the signed field itself (a field that is its own widget, the
  * usual case: same object ref), or when its full name is the signed field's full name as pdf.js resolves it from the
  * signed field's object ref (a field whose widgets are separate objects; widgets carry their field's full name).
- * The partial name (/T) is never compared, so a different field that merely shares it is not dropped.
+ * The viewer never compares partial names (/T), so a different field that merely shares one is not dropped. Only a
+ * malformed field tree that makes pdf.js give two fields the same full name (duplicate full names, or /Fields listing
+ * a child without its parent) could merge them; ingestion already shows one field per full name.
  */
 export function withoutSealedSignatureFields(
   fields: FormField[],

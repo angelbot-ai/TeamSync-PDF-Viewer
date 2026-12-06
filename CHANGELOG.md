@@ -6,7 +6,7 @@ All notable changes to `teamsync-pdf-viewer` are documented here.
 
 ### Sealed Signatures Are Not Fields to Sign
 - **A signature field that already holds a signature is no longer offered as a field to fill.** pdf.js clears every signature field's value before it reaches the viewer, so a sealed PDF (for example one whose seal is an invisible signature field) showed the seal in Form Mode as a signature still to sign ("1 due", "0/1 completed", click to sign).
-  - AcroForm ingestion now asks pdf.js `getSignatures()` (only when the PDF has a signature field) and drops each signed field from the form. A form field is dropped when it is the signed field itself (same object), or when it has the signed field's full name as pdf.js resolves it from that object (a field whose widgets are separate objects). Partial names are never compared, so another field that only shares one stays offered.
+  - AcroForm ingestion now asks pdf.js `getSignatures()` (only when the PDF has a signature field) and drops each signed field from the form. A form field is dropped when it is the signed field itself (same object), or when it has the signed field's full name as pdf.js resolves it from that object (a field whose widgets are separate objects). The viewer never compares partial names, so another field that only shares one stays offered.
   - A PDF whose only field is its seal shows no form at all; empty signature fields beside a seal are still offered. The seal's own appearance is drawn by the page as before.
   - This marks a field as filled, not its signature as valid; the viewer shows no "verified" state for it.
   - With a pdf.js build that lacks `getSignatures()`, or when the call fails, behaviour is as before.

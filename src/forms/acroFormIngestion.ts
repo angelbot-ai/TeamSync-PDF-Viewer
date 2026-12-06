@@ -208,5 +208,70 @@ export async function extractAcroFormFields(
     }
   }
 
+  // Only a PDF with a signature field asks pdf.js for its signatures (one worker round trip).
+  if (!options?.isCancelled?.() && fields.some((f) => f.type === 'signature')) {
+    const sealed = await readSealedSignatures(pdfDoc);
+    if (sealed.length > 0) return withoutSealedSignatureFields(fields, values, sealed);
+  }
   return { fields, values };
+}
+
+/** A signature already in the PDF: its field (pdf.js object ref, e.g. "15R") and the field's own name (/T). */
+export interface SealedSignature {
+  ref: string;
+  name: string;
+}
+
+/**
+ * The PDF's signature fields that already hold a signature (a /V signature dictionary with a byte range), from
+ * pdf.js `getSignatures()`. pdf.js clears every signature field's value before it reaches the viewer, so this is the
+ * only per-field signal. Empty when the PDF has none or the pdf.js build lacks the call (older than 6.2).
+ */
+async function readSealedSignatures(pdfDoc: any): Promise<SealedSignature[]> {
+  if (typeof pdfDoc?.getSignatures !== 'function') return [];
+  try {
+    const signatures = await pdfDoc.getSignatures();
+    if (!Array.isArray(signatures)) return [];
+    return signatures.map((s: any) => ({
+      // The entry id is "<field ref>:<byte range>".
+      ref: typeof s?.id === 'string' ? s.id.split(':')[0] : '',
+      name: typeof s?.fieldName === 'string' ? s.fieldName : '',
+    }));
+  } catch (err) {
+    console.warn('[teamsync-pdf-viewer] doc.getSignatures() failed; signature fields are shown as fillable:', err);
+    return [];
+  }
+}
+
+/**
+ * A signed signature field is part of the signed content, not a field to fill: it is dropped from the form, so it is
+ * never offered for signing, never counted as due, and nothing is drawn over the seal (the page renders the seal's
+ * own appearance). Matched by object ref (a field that is its own widget, the usual case); a field whose widgets are
+ * separate objects is matched by name, and only when exactly one form field has that name. An ambiguous match leaves
+ * the fields as they are, so an unsigned field is never hidden.
+ */
+export function withoutSealedSignatureFields(
+  fields: FormField[],
+  values: FormDataRecord,
+  sealed: SealedSignature[]
+): { fields: FormField[]; values: FormDataRecord } {
+  const signatureFields = fields.filter((f) => f.type === 'signature');
+  const drop = new Set<string>();
+  for (const s of sealed) {
+    const byRef = signatureFields.filter((f) => s.ref !== '' && f.id === s.ref);
+    if (byRef.length > 0) {
+      byRef.forEach((f) => drop.add(f.id));
+      continue;
+    }
+    if (s.name === '') continue;
+    const byName = signatureFields.filter((f) => f.name === s.name || f.name.endsWith(`.${s.name}`));
+    if (byName.length === 1) drop.add(byName[0].id);
+  }
+  if (drop.size === 0) return { fields, values };
+  const kept = fields.filter((f) => !drop.has(f.id));
+  const keptValues: FormDataRecord = { ...values };
+  for (const f of fields) {
+    if (drop.has(f.id)) delete keptValues[f.name];
+  }
+  return { fields: kept, values: keptValues };
 }

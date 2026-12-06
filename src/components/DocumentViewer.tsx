@@ -38,7 +38,7 @@ import { SignatureIndexFlags } from './SignatureIndexFlags';
 import type { FormManager } from '../forms/FormManager';
 import type { FormToolType, FormField } from '../forms/types';
 import { FormSignatureModal } from './FormSignatureModal';
-import { fitSignatureSize, placeCentered, readImageSize, SIGNATURE_DEFAULT_WIDTH, SIGNATURE_DEFAULT_HEIGHT } from '../annotations/signaturePlacement';
+import { fitSignatureSize, placeCentered, readImageSize, toPngDataUrl, SIGNATURE_DEFAULT_WIDTH, SIGNATURE_DEFAULT_HEIGHT } from '../annotations/signaturePlacement';
 
 export interface DocumentLoadErrorInfo {
   url: string;
@@ -661,8 +661,18 @@ export default function DocumentViewer({
   const justCreatedLinkRef = useRef(false);
   // Click-to-place signature tool: where the signer clicked (unrotated base page space) while the capture dialog is open.
   const [pendingSignature, setPendingSignature] = useState<{ pageIndex: number; x: number; y: number } | null>(null);
+  // Page a signature-tool mousedown started on, and a guard so a slow image decode cannot admit a second dialog.
+  const signatureDownPageRef = useRef<number | null>(null);
+  const signaturePlacingRef = useRef(false);
+  const activeToolRef = useRef<ToolMode>(null);
   const clipboardAnnotationRef = useRef<Annotation | null>(null);
 
+
+  // Disarming the tool (host calls setToolMode('select')) closes an open signature dialog.
+  useEffect(() => {
+    activeToolRef.current = activeTool;
+    if (activeTool !== 'signature') setPendingSignature(null);
+  }, [activeTool]);
 
   useBusEvent<{ tool: ToolMode }>('action-set-tool', (d) => setActiveTool(d?.tool ?? null));
 
@@ -1644,22 +1654,32 @@ export default function DocumentViewer({
     return convertToUnrotated(rawX, rawY, rotation, unW, unH);
   };
 
-  const placeSignature = async (pending: { pageIndex: number; x: number; y: number }, dataUrl: string) => {
-    if (permissions?.canAddAnnotations === false) return;
-    const natural = await readImageSize(dataUrl);
-    const size = fitSignatureSize(natural);
-    const dims = dimsFor(pending.pageIndex);
-    const box = placeCentered(pending.x, pending.y, size, dims);
-    const signer = formManager?.getCurrentUser()?.name || formManager?.getEffectiveSignerName?.() || undefined;
-    const id = newAnnotationId();
-    commitAnnotations([...annotationManager.getSnapshot(), {
-      id, type: 'signature', pageIndex: pending.pageIndex, ...box,
-      imageUrl: dataUrl, signer: signer || undefined, timestamp: Date.now(),
-      color: '#000000', strokeWidth: 1, opacity: 1,
-    }]);
-    setSelectedAnnotationId(id);
-    // Hand the placed signature to the select tool so it can be moved / resized.
+  const placeSignature = async (pending: { pageIndex: number; x: number; y: number }, dataUrl: string, signerName?: string) => {
+    if (activeToolRef.current !== 'signature') return; // host disarmed the tool meanwhile
+    if (permissions?.canAddAnnotations === false || !annotationManager.canAdd()) return;
+    // Leave the tool before any await so a second click cannot open a second dialog.
+    signaturePlacingRef.current = true;
     setActiveTool('select');
+    try {
+      const png = await toPngDataUrl(dataUrl);
+      if (!png) { setActiveTool('signature'); return; } // undecodable image: stay armed
+      const natural = await readImageSize(png);
+      const size = fitSignatureSize(natural);
+      // dimsFor() is the displayed page (view rotation applied); the click point is in unrotated page space.
+      const dims = dimsFor(pending.pageIndex);
+      const un = rotation % 180 === 0 ? dims : { width: dims.height, height: dims.width };
+      const box = placeCentered(pending.x, pending.y, size, un);
+      const signer = signerName?.trim() || formManager?.getCurrentUser()?.name || formManager?.getEffectiveSignerName?.() || undefined;
+      const id = newAnnotationId();
+      commitAnnotations([...annotationManager.getSnapshot(), {
+        id, type: 'signature', pageIndex: pending.pageIndex, ...box,
+        imageUrl: png, signer: signer || undefined, timestamp: Date.now(),
+        color: '#000000', strokeWidth: 1, opacity: 1,
+      }]);
+      setSelectedAnnotationId(id);
+    } finally {
+      signaturePlacingRef.current = false;
+    }
   };
 
   const handleMouseDown = (e: React.MouseEvent<Element>, targetPageNum: number) => {
@@ -1669,6 +1689,7 @@ export default function DocumentViewer({
 
     if (activeTool === 'signature') {
       e.preventDefault();
+      signatureDownPageRef.current = e.button === 0 ? targetPageNum : null;
       return;
     }
 
@@ -1743,8 +1764,12 @@ export default function DocumentViewer({
   const handleMouseUp = (e: React.MouseEvent<Element>, targetPageNum: number) => {
     if (activeTool === 'signature') {
       // The page overlay also routes mouseleave here; only a real mouseup is a placement click.
-      if (e.type !== 'mouseup') return;
-      if (permissions?.canAddAnnotations === false || pendingSignature) return;
+      if (e.type !== 'mouseup' || e.button !== 0) return;
+      const downPage = signatureDownPageRef.current;
+      signatureDownPageRef.current = null;
+      if (downPage !== targetPageNum) return; // the press must have started on this same page
+      if (permissions?.canAddAnnotations === false || !annotationManager.canAdd()) return;
+      if (pendingSignature || signaturePlacingRef.current) return;
       const { x, y } = getUnrotatedPoint(e, targetPageNum);
       setPendingSignature({ pageIndex: targetPageNum, x, y });
       return;
@@ -2892,13 +2917,14 @@ export default function DocumentViewer({
             width: SIGNATURE_DEFAULT_WIDTH,
             height: SIGNATURE_DEFAULT_HEIGHT,
           } as FormField}
+          electronicOnly
           currentUser={formManager?.getCurrentUser()}
           adoptedSignature={formManager?.getAdoptedSignature()}
           defaultSignerName={formManager?.getEffectiveSignerName?.() || ''}
           onSave={(val) => {
             const pending = pendingSignature;
             setPendingSignature(null);
-            if (val.dataUrl) void placeSignature(pending, val.dataUrl);
+            if (val.dataUrl) void placeSignature(pending, val.dataUrl, val.signerName);
           }}
           // Cancel: close the dialog, keep the tool armed so the signer can click again.
           onClose={() => setPendingSignature(null)}

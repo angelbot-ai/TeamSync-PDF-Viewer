@@ -2,7 +2,7 @@
  * © 2026 AngelBot Ai Pvt Ltd. All rights reserved.
  */
 import { describe, expect, it } from 'vitest';
-import { fitSignatureSize, placeCentered, pngSizeFromDataUrl, readImageSize } from './signaturePlacement';
+import { fitSignatureSize, placeCentered, pngSizeFromDataUrl, readImageSize, toPngDataUrl } from './signaturePlacement';
 
 const PNG_400x100 =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAZAAAABkCAYAAACoy2Z3AAAAsklEQVR4nO3BMQEAAADCoPVPbQ0PoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAfgxxggABCcf4kAAAAABJRU5ErkJggg==';
@@ -32,5 +32,10 @@ describe('signaturePlacement', () => {
   it('readImageSize resolves PNG synchronously and null for an undecodable non-PNG', async () => {
     await expect(readImageSize(PNG_400x100)).resolves.toEqual({ width: 400, height: 100 });
     await expect(readImageSize('data:image/jpeg;base64,AAAA', 50)).resolves.toBeNull();
+  });
+
+  it('toPngDataUrl passes PNG through and returns null for an undecodable image', async () => {
+    await expect(toPngDataUrl(PNG_400x100)).resolves.toBe(PNG_400x100);
+    await expect(toPngDataUrl('data:image/webp;base64,AAAA', 50)).resolves.toBeNull();
   });
 });

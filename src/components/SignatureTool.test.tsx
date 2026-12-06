@@ -29,7 +29,7 @@ vi.mock('pdfjs-dist', () => {
         pageNumber: n,
         rotate: 0,
         view: [0, 0, 612, 792],
-        getViewport: vi.fn(() => ({ width: 612, height: 792 })),
+        getViewport: vi.fn((o?: { rotation?: number }) => ((o?.rotation ?? 0) % 180 === 0 ? { width: 612, height: 792 } : { width: 792, height: 612 })),
         render: vi.fn(() => ({ promise: Promise.resolve() })),
         getTextContent: vi.fn(() => Promise.resolve({ items: [] })),
         getAnnotations: vi.fn(() => Promise.resolve([])),
@@ -67,10 +67,11 @@ describe('click-to-place signature tool', () => {
   let bus: ViewerBus;
   let events: AnnotationChangedEvent[];
   let toolChanges: any[];
+  let adopted: FormSignatureValue;
 
   async function mount(props: Record<string, unknown> = {}) {
     const formManager = new FormManager([], {}, undefined, {}, { id: 'u1', name: 'Jane Doe' } as any);
-    formManager.setAdoptedSignature(ADOPTED);
+    formManager.setAdoptedSignature(adopted);
     await act(async () => {
       root.render(
         <ViewerBusContext.Provider value={bus}>
@@ -101,6 +102,7 @@ describe('click-to-place signature tool', () => {
   const overlay = (page: number) => container.querySelector(`#pdf-page-${page} svg`) as SVGElement;
   const click = async (page: number, x: number, y: number) => {
     await act(async () => {
+      overlay(page).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: x, clientY: y }));
       overlay(page).dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: x, clientY: y }));
     });
   };
@@ -120,6 +122,7 @@ describe('click-to-place signature tool', () => {
     bus = new ViewerBus();
     events = [];
     toolChanges = [];
+    adopted = ADOPTED;
     manager.addEventListener('annotationChanged', (e) => events.push(e));
     bus.on('action-tool-changed', (d: any) => toolChanges.push(d.tool));
   });
@@ -187,16 +190,25 @@ describe('click-to-place signature tool', () => {
     expect(ann2.y + ann2.height).toBeCloseTo(792);
   });
 
-  it('respects page rotation: the click maps through the same unrotated transform as other tools', async () => {
+  it('respects page rotation: a click near the bottom edge of a 90-degree view is clamped against the UNROTATED page', async () => {
     await mount({ rotation: 90 });
     await arm();
-    await click(1, 200, 100);
+    // The rotated view is 792 wide x 612 high (the mocked getViewport swaps for rotation 90).
+    await click(1, 790, 608);
     await applyAdopted();
     const ann = adds()[0].annotations[0];
-    // Same arguments getUnrotatedPoint passes at rotation 90 (unW = page height, unH = page width).
-    const p = convertToUnrotated(200, 100, 90, 792, 612);
-    expect(ann.x + ann.width / 2).toBeCloseTo(Math.min(Math.max(p.x, ann.width / 2), 612 - ann.width / 2));
-    expect(ann.y + ann.height / 2).toBeCloseTo(Math.min(Math.max(p.y, ann.height / 2), 792 - ann.height / 2));
+    const p = convertToUnrotated(790, 608, 90, 792, 612);
+    const clampX = Math.min(Math.max(p.x - ann.width / 2, 0), 612 - ann.width);
+    const clampY = Math.min(Math.max(p.y - ann.height / 2, 0), 792 - ann.height);
+    // The clamp must actually engage for this click, otherwise the test proves nothing.
+    expect(clampX !== p.x - ann.width / 2 || clampY !== p.y - ann.height / 2).toBe(true);
+    expect(ann.x).toBeCloseTo(clampX);
+    expect(ann.y).toBeCloseTo(clampY);
+    // Fully inside the 612x792 base page (clamping against 792x612 would overflow it).
+    expect(ann.x).toBeGreaterThanOrEqual(0);
+    expect(ann.y).toBeGreaterThanOrEqual(0);
+    expect(ann.x + ann.width).toBeLessThanOrEqual(612 + 1e-6);
+    expect(ann.y + ann.height).toBeLessThanOrEqual(792 + 1e-6);
   });
 
   it('XFDF export of the placed signature carries rect in PDF user space and page = pageIndex-1', async () => {
@@ -239,5 +251,66 @@ describe('click-to-place signature tool', () => {
     await click(2, 300, 400);
     expect(dialogOpen()).toBe(false);
     expect(adds()).toHaveLength(0);
+  });
+
+  it('hides the Digital Certificate switch (electronic only)', async () => {
+    await mount();
+    await arm();
+    await click(2, 300, 400);
+    expect(document.body.textContent).not.toContain('Digital Certificate');
+    expect(document.body.textContent).toContain('Adopt & Sign');
+  });
+
+  it('ignores a non-primary button and a press that started on another page', async () => {
+    await mount();
+    await arm();
+    await act(async () => {
+      overlay(2).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 2 }));
+      overlay(2).dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 2 }));
+    });
+    expect(dialogOpen()).toBe(false);
+    await act(async () => {
+      overlay(1).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+      overlay(2).dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+    });
+    expect(dialogOpen()).toBe(false);
+  });
+
+  it('closes the dialog and refuses to place when the host disarms the tool', async () => {
+    await mount();
+    await arm();
+    await click(2, 300, 400);
+    expect(dialogOpen()).toBe(true);
+    await act(async () => { bus.emit('action-set-tool', { tool: 'select' }); });
+    expect(dialogOpen()).toBe(false);
+    expect(adds()).toHaveLength(0);
+  });
+
+  it('a second click while the first signature is being placed opens no second dialog', async () => {
+    await mount();
+    await arm();
+    await click(2, 300, 400);
+    await applyAdopted();
+    expect(adds()).toHaveLength(1);
+    await click(2, 100, 100); // tool is select now
+    expect(dialogOpen()).toBe(false);
+    expect(adds()).toHaveLength(1);
+  });
+
+  it('a read-only annotation manager blocks the tool', async () => {
+    await mount();
+    manager.setReadOnly(true);
+    await arm();
+    await click(2, 300, 400);
+    expect(dialogOpen()).toBe(false);
+  });
+
+  it('uses the name the signer typed in the dialog for `signer`, before the session user', async () => {
+    adopted = { ...ADOPTED, signerName: 'Typed Name' };
+    await mount();
+    await arm();
+    await click(2, 300, 400);
+    await applyAdopted();
+    expect(adds()[0].annotations[0].signer).toBe('Typed Name');
   });
 });

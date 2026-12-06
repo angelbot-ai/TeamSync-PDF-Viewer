@@ -72,3 +72,38 @@ export function readImageSize(dataUrl: string, timeoutMs = 2000): Promise<SizePx
     img.src = dataUrl;
   });
 }
+
+/**
+ * Re-encode any raster/SVG data URL as a PNG data URL (signing needs a PNG/JPEG raster; the dialog can
+ * return WebP uploads or an SVG typed fallback). PNG input is returned untouched. Null if it cannot be decoded.
+ */
+export async function toPngDataUrl(dataUrl: string, timeoutMs = 3000): Promise<string | null> {
+  if (/^data:image\/png;base64,/.test(dataUrl)) return dataUrl;
+  if (typeof Image === 'undefined' || typeof document === 'undefined') return null;
+  return new Promise((resolve) => {
+    const img = new Image();
+    const timer = setTimeout(() => resolve(null), timeoutMs);
+    img.onload = () => {
+      clearTimeout(timer);
+      try {
+        const w = img.naturalWidth || 480;
+        const h = img.naturalHeight || 150;
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const g = c.getContext('2d');
+        if (!g) return resolve(null);
+        g.drawImage(img, 0, 0, w, h);
+        const out = c.toDataURL('image/png');
+        resolve(out.startsWith('data:image/png') ? out : null);
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => {
+      clearTimeout(timer);
+      resolve(null);
+    };
+    img.src = dataUrl;
+  });
+}

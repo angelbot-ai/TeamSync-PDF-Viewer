@@ -122,6 +122,39 @@ try {
   await page.evaluate((id) => { window.__tsViewer.annotationManager.deleteAnnotations([id]); window.__tsViewer.UI.setToolMode('select'); }, ann.id);
   await page.waitForTimeout(200);
   assert.equal(await page.locator('#pdf-page-2 svg image').count(), 0, 'deleted annotation is gone');
+  // ---- Rotated view (90 deg), click near the bottom edge: the clamp must use the UNROTATED page. ----
+  await page.evaluate(() => { window.__events.length = 0; });
+  await page.locator('button[title="View Settings"]').click();
+  await page.getByText('Rotate Clockwise').click();
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => { window.__tsViewer.UI.goToPage(2); window.__tsViewer.UI.setToolMode('signature'); });
+  await page.waitForSelector('#pdf-page-2 svg', { state: 'visible', timeout: 30000 });
+  await page.waitForTimeout(1000);
+  const rbox = await page.locator('#pdf-page-2 svg').first().boundingBox();
+  assert.ok(rbox.width > rbox.height, `rotated page is landscape on screen (${rbox.width}x${rbox.height})`);
+  // 4 px above the bottom edge, near the right: a corner click in unrotated space.
+  await page.mouse.click(rbox.x + rbox.width - 6, rbox.y + rbox.height - 4);
+  const rpad = page.locator('div[style*="position: fixed"] canvas').last();
+  await rpad.waitFor({ state: 'visible', timeout: 10000 });
+  const rpb = await rpad.boundingBox();
+  await page.mouse.move(rpb.x + 30, rpb.y + rpb.height * 0.6);
+  await page.mouse.down();
+  for (let i = 0; i <= 12; i++) await page.mouse.move(rpb.x + 30 + i * 20, rpb.y + rpb.height * (0.5 + 0.2 * Math.sin(i)), { steps: 2 });
+  await page.mouse.up();
+  await page.getByRole('button', { name: /Adopt & Sign/ }).first().click();
+  await page.waitForFunction(() => window.__events.some((e) => e.action === 'add'), null, { timeout: 10000 });
+  const rann = await page.evaluate(() => window.__events.find((e) => e.action === 'add').annotations[0]);
+  const rx = await page.evaluate((id) => {
+    const v = window.__tsViewer;
+    return v.annotationManager.exportAnnotations({ annotList: [v.annotationManager.getAnnotationById(id)] });
+  }, rann.id);
+  const rm = rx.match(/\brect="\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*"/);
+  const [rllx, rlly, rurx, rury] = rm.slice(1).map(Number);
+  console.log('rotated: ann', { x: rann.x, y: rann.y, w: rann.width, h: rann.height }, 'rect', [rllx, rlly, rurx, rury]);
+  assert.ok(rann.x >= -1e-6 && rann.y >= -1e-6 && rann.x + rann.width <= 612 + 1e-6 && rann.y + rann.height <= 792 + 1e-6, 'annotation inside the 612x792 base page');
+  assert.ok(rllx >= -1e-6 && rlly >= -1e-6 && rurx <= 612 + 1e-6 && rury <= 792 + 1e-6, 'XFDF rect inside the page');
+  await page.screenshot({ path: SHOT.replace(/\.png$/, '-rotated.png') });
+
   assert.deepEqual(errors.filter((e) => !/favicon|Failed to load resource/.test(e)), [], 'no page errors');
   console.log('SIGNATURE E2E PASS; screenshot', SHOT);
 } catch (e) {

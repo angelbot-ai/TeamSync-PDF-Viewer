@@ -16,6 +16,8 @@ interface FormSignatureModalProps {
   currentValue?: FormSignatureValue | any;
   adoptedSignature?: FormSignatureValue | null;
   defaultSignerName?: string;
+  /** Hide the Electronic/Digital switch and only produce an image signature (click-to-place tool). */
+  electronicOnly?: boolean;
   onSave: (value: FormSignatureValue) => void;
   onClear?: () => void;
   onClose: () => void;
@@ -28,11 +30,12 @@ export const FormSignatureModal: React.FC<FormSignatureModalProps> = ({
   currentValue,
   adoptedSignature,
   defaultSignerName = '',
+  electronicOnly = false,
   onSave,
   onClear,
   onClose,
 }) => {
-  const isDigital = field.type === 'digital_signature' || field.signatureType === 'digital';
+  const isDigital = !electronicOnly && (field.type === 'digital_signature' || field.signatureType === 'digital');
   const [signatureType, setSignatureType] = useState<SignatureType>(isDigital ? 'digital' : 'electronic');
   const [electronicTab, setElectronicTab] = useState<'draw' | 'type' | 'upload'>('draw');
 
@@ -523,6 +526,7 @@ export const FormSignatureModal: React.FC<FormSignatureModalProps> = ({
         )}
 
         {/* Signature Type Switcher (if field allows both, or author didn't enforce strictly) */}
+        {!electronicOnly && (
         <div
           style={{
             display: 'flex',
@@ -581,6 +585,7 @@ export const FormSignatureModal: React.FC<FormSignatureModalProps> = ({
             <span>Digital Certificate</span>
           </button>
         </div>
+        )}
 
         {/* Content Body */}
         <div style={{ padding: '16px 20px', overflowY: 'auto', flex: 1 }}>

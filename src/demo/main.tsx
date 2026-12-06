@@ -322,6 +322,8 @@ if (rootElement) {
       viewerEl
     ).then((instance) => {
       viewerInstance = instance;
+      // E2E hook (dev app only, never part of the library): ?e2e=1 exposes the instance for Playwright.
+      if (searchParams.get('e2e') === '1') (window as any).__tsViewer = instance;
 
       if (!isCompareInitial && !customDoc) {
         // Seed default demo form fields showcasing multi-user assignment, custom typography & colors, and flow order

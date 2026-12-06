@@ -36,7 +36,9 @@ import { FormsToolbar } from './FormsToolbar';
 import { FormFillerActions } from './FormFillerActions';
 import { SignatureIndexFlags } from './SignatureIndexFlags';
 import type { FormManager } from '../forms/FormManager';
-import type { FormToolType } from '../forms/types';
+import type { FormToolType, FormField } from '../forms/types';
+import { FormSignatureModal } from './FormSignatureModal';
+import { fitSignatureSize, placeCentered, readImageSize, SIGNATURE_DEFAULT_WIDTH, SIGNATURE_DEFAULT_HEIGHT } from '../annotations/signaturePlacement';
 
 export interface DocumentLoadErrorInfo {
   url: string;
@@ -657,6 +659,8 @@ export default function DocumentViewer({
   const [contextMenuPos, setContextMenuPos] = useState<{ top: number; left: number } | null>(null);
   const [isLinkModalOpen, setIsLinkModalOpen] = useState(false);
   const justCreatedLinkRef = useRef(false);
+  // Click-to-place signature tool: where the signer clicked (unrotated base page space) while the capture dialog is open.
+  const [pendingSignature, setPendingSignature] = useState<{ pageIndex: number; x: number; y: number } | null>(null);
   const clipboardAnnotationRef = useRef<Annotation | null>(null);
 
 
@@ -1640,10 +1644,33 @@ export default function DocumentViewer({
     return convertToUnrotated(rawX, rawY, rotation, unW, unH);
   };
 
+  const placeSignature = async (pending: { pageIndex: number; x: number; y: number }, dataUrl: string) => {
+    if (permissions?.canAddAnnotations === false) return;
+    const natural = await readImageSize(dataUrl);
+    const size = fitSignatureSize(natural);
+    const dims = dimsFor(pending.pageIndex);
+    const box = placeCentered(pending.x, pending.y, size, dims);
+    const signer = formManager?.getCurrentUser()?.name || formManager?.getEffectiveSignerName?.() || undefined;
+    const id = newAnnotationId();
+    commitAnnotations([...annotationManager.getSnapshot(), {
+      id, type: 'signature', pageIndex: pending.pageIndex, ...box,
+      imageUrl: dataUrl, signer: signer || undefined, timestamp: Date.now(),
+      color: '#000000', strokeWidth: 1, opacity: 1,
+    }]);
+    setSelectedAnnotationId(id);
+    // Hand the placed signature to the select tool so it can be moved / resized.
+    setActiveTool('select');
+  };
+
   const handleMouseDown = (e: React.MouseEvent<Element>, targetPageNum: number) => {
     if (!activeTool) return;
     
     const { x, y } = getUnrotatedPoint(e, targetPageNum);
+
+    if (activeTool === 'signature') {
+      e.preventDefault();
+      return;
+    }
 
     if (activeTool === 'text' || activeTool === 'note') {
       e.preventDefault();
@@ -1714,6 +1741,14 @@ export default function DocumentViewer({
   };
 
   const handleMouseUp = (e: React.MouseEvent<Element>, targetPageNum: number) => {
+    if (activeTool === 'signature') {
+      // The page overlay also routes mouseleave here; only a real mouseup is a placement click.
+      if (e.type !== 'mouseup') return;
+      if (permissions?.canAddAnnotations === false || pendingSignature) return;
+      const { x, y } = getUnrotatedPoint(e, targetPageNum);
+      setPendingSignature({ pageIndex: targetPageNum, x, y });
+      return;
+    }
     if (activeTool === 'text' || activeTool === 'note' || activeTool === 'digital_signature' || activeTool === 'link') {
       if (activeTool === 'link') {
         const { x, y } = getUnrotatedPoint(e, targetPageNum);
@@ -2774,7 +2809,7 @@ export default function DocumentViewer({
             )}
             
             {/* Annotation Context Menu */}
-            {selectedAnnotationId && contextMenuPos && (
+            {selectedAnnotationId && contextMenuPos && annotations.some(a => a.id === selectedAnnotationId) && (
               <AnnotationContextMenu
                 annotation={annotations.find(a => a.id === selectedAnnotationId)!}
                 position={contextMenuPos}
@@ -2843,6 +2878,33 @@ export default function DocumentViewer({
       </div>
       </div>
       
+      {pendingSignature && (
+        <FormSignatureModal
+          field={{
+            id: '__signature_tool__',
+            name: '__signature_tool__',
+            type: 'signature',
+            signatureType: 'electronic',
+            label: 'Signature',
+            pageIndex: pendingSignature.pageIndex,
+            x: pendingSignature.x,
+            y: pendingSignature.y,
+            width: SIGNATURE_DEFAULT_WIDTH,
+            height: SIGNATURE_DEFAULT_HEIGHT,
+          } as FormField}
+          currentUser={formManager?.getCurrentUser()}
+          adoptedSignature={formManager?.getAdoptedSignature()}
+          defaultSignerName={formManager?.getEffectiveSignerName?.() || ''}
+          onSave={(val) => {
+            const pending = pendingSignature;
+            setPendingSignature(null);
+            if (val.dataUrl) void placeSignature(pending, val.dataUrl);
+          }}
+          // Cancel: close the dialog, keep the tool armed so the signer can click again.
+          onClose={() => setPendingSignature(null)}
+        />
+      )}
+
       {isLinkModalOpen && selectedAnnotationId && (
         <InsertLinkModal
           initialUrl={annotations.find(a => a.id === selectedAnnotationId)?.linkUrl || ''}

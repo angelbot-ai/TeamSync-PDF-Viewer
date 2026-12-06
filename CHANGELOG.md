@@ -2,6 +2,18 @@
 
 All notable changes to `teamsync-pdf-viewer` are documented here.
 
+## [2.4.0] — 2026-12-06
+
+### Click-to-Place Signature Tool
+- **`UI.setToolMode('signature')` now works** (it, and the "Fill and Sign" tab, previously set the tool but nothing handled the click while the page overlay swallowed pointer events):
+  - Clicking a page opens the existing signature capture dialog (draw, type or upload; an adopted session signature can be reused, a fresh draw is always possible).
+  - On save, exactly one `signature` annotation is committed through the normal annotation path (`annotationChanged` `add`): `imageUrl` (PNG data URL), 1-based `pageIndex`, `signer` (current user, when known) and `timestamp`. It is centred on the click, fitted into 180x60 PDF points keeping the image aspect ratio, clamped inside the page, and honours page rotation.
+  - The tool then returns to `select` so the placed signature can be moved or resized. Cancel closes the dialog and keeps the tool armed.
+  - Blocked when `permissions.canAddAnnotations === false`. Works without the Fill and Sign tab (host drives it purely via `setToolMode('signature')`).
+  - `annotationManager.exportAnnotations({ annotList: [ann] })` carries `rect="llx,lly,urx,ury"` in PDF user space (page written as `pageIndex - 1`), as host placement code (e.g. TeamSync's `nativeSignaturePlacement`) expects.
+- **Hardening**: the annotation context menu no longer throws if its annotation is deleted while it is open.
+- **Tests**: Vitest component/unit tests plus a standalone Playwright real-browser script (`e2e/signature-placement.e2e.mjs`, run against the dev app with `?e2e=1`).
+
 ## [2.3.1] — 2026-12-04
 
 ### Security Hardening & Dependency Upgrades

@@ -270,11 +270,15 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
   const [docUrl, setDocUrl] = useState<string | undefined>(requestedUrl);
   const [dynamicDocOptions, setDynamicDocOptions] = useState<LoadDocumentOptions | undefined>(undefined);
   const [loadNonce, setLoadNonce] = useState(0);
+  // The URL last asked for (docUrl catches up one render later; the formMode effect needs to know at once).
+  const requestedDocUrlRef = useRef(requestedUrl);
   useEffect(() => {
+    requestedDocUrlRef.current = requestedUrl;
     setDocUrl(requestedUrl);
     setDynamicDocOptions(undefined);
   }, [requestedUrl]);
   const loadDocument = useCallback((url: string, options?: LoadDocumentOptions) => {
+    requestedDocUrlRef.current = url;
     setDocUrl(url);
     setDynamicDocOptions(options);
     setLoadNonce((n) => n + 1);
@@ -407,12 +411,6 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
     [bus]
   );
 
-  useEffect(() => {
-    if (initialTab && initialTab !== activeTab) {
-      handleSetActiveTab(initialTab);
-    }
-  }, [initialTab, activeTab, handleSetActiveTab]);
-
   const effectivePermissions = useMemo<SDKPermissions>(() => {
     if (readOnly) {
       return {
@@ -434,6 +432,16 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
       canFillForms: staticForms ? false : permissions?.canFillForms ?? true,
     };
   }, [readOnly, permissions, canAddAnnotations, canEditAnnotations, canDeleteAnnotations, enableAnnotations, enableRedactions, staticForms]);
+
+  // The host's initialTab, when that tab is allowed. A tab that is not (Forms in static form mode or without
+  // canCreateForms, Annotate without canAddAnnotations) is left alone: the fallback effect below sends it back to View,
+  // and forcing it again would flip the tab forever.
+  useEffect(() => {
+    if (!initialTab || initialTab === activeTab) return;
+    if (initialTab === 'Forms' && effectivePermissions.canCreateForms === false) return;
+    if (initialTab === 'Annotate' && effectivePermissions.canAddAnnotations === false) return;
+    handleSetActiveTab(initialTab);
+  }, [initialTab, activeTab, handleSetActiveTab, effectivePermissions.canCreateForms, effectivePermissions.canAddAnnotations]);
   const annotationsEnabled = !readOnly && enableAnnotations !== false;
 
   useEffect(() => {
@@ -474,6 +482,8 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
   const pageRef = useRef({ current: 1, count: 0 });
   const docUrlRef = useRef(docUrl);
   docUrlRef.current = docUrl;
+  // The docUrl pdfDocRef was loaded for: pdfDocRef keeps the previous document until the next one loads.
+  const pdfDocUrlRef = useRef<string | undefined>(undefined);
   const signedBytesRef = useRef<Uint8Array | null>(null);
   const initialFitAppliedRef = useRef(false);
 
@@ -512,6 +522,7 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
         getTransientHighlights: () => transientHighlightsRef.current,
         setTransientHighlights,
         getActiveTab: () => activeTabRef.current,
+        getFormMode: () => latest.current.formMode,
       },
       rootRef.current
     );
@@ -688,18 +699,23 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
   );
 
   // formMode 'static' -> 'interactive' while a document is open: read its fields now (a load in static mode skipped it).
+  // Only for the document last asked for: when the same render also asks for another document, pdfDocRef still holds
+  // the old one, and the new one reads its own fields when it loads (handleDocumentLoaded).
   const prevStaticFormsRef = useRef(staticForms);
   useEffect(() => {
     const wasStatic = prevStaticFormsRef.current;
     prevStaticFormsRef.current = staticForms;
     const doc = pdfDocRef.current;
-    if (wasStatic && !staticForms && doc && !activeIngestionRef.current) ingestAcroForm(doc);
+    if (!wasStatic || staticForms || !doc || activeIngestionRef.current) return;
+    if (pdfDocUrlRef.current !== requestedDocUrlRef.current) return;
+    ingestAcroForm(doc);
   }, [staticForms, ingestAcroForm]);
 
   // ---- DocumentViewer callbacks ----------------------------------------------------------------
   const handleDocumentLoaded = useCallback(
     async (doc: pdfjsLib.PDFDocumentProxy, url: string) => {
       pdfDocRef.current = doc;
+      pdfDocUrlRef.current = docUrlRef.current;
       annotationManager.setDocument(doc);
       pageRef.current = { current: 1, count: doc.numPages };
       initialFitAppliedRef.current = false;

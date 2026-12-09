@@ -42,12 +42,25 @@ async function open(data: Uint8Array) {
 
 /** Ids of the annotations the canvas render paints, for the given annotation mode. */
 async function paintedAnnotations(pdfjs: any, page: any, annotationMode?: number): Promise<string[]> {
+  return Object.keys(await paintedAnnotationText(pdfjs, page, annotationMode));
+}
+
+/** The text each painted annotation draws (its showText glyphs, between beginAnnotation and endAnnotation). */
+async function paintedAnnotationText(pdfjs: any, page: any, annotationMode?: number): Promise<Record<string, string>> {
   const ops = await page.getOperatorList(annotationMode === undefined ? {} : { annotationMode });
-  const ids: string[] = [];
+  const text: Record<string, string> = {};
+  let current: string | null = null;
   ops.fnArray.forEach((fn: number, i: number) => {
-    if (fn === pdfjs.OPS.beginAnnotation) ids.push(String(ops.argsArray[i][0]));
+    const args = ops.argsArray[i];
+    if (fn === pdfjs.OPS.beginAnnotation) text[(current = String(args[0]))] = '';
+    else if (fn === pdfjs.OPS.endAnnotation) current = null;
+    else if (current !== null && fn === pdfjs.OPS.showText) {
+      for (const glyph of args[0] as unknown[]) {
+        if (glyph && typeof glyph === 'object' && 'unicode' in glyph) text[current] += (glyph as { unicode: string }).unicode;
+      }
+    }
   });
-  return ids;
+  return text;
 }
 
 describe('static form premise (real pdf.js)', () => {
@@ -60,8 +73,8 @@ describe('static form premise (real pdf.js)', () => {
       expect(widgets[0]).toMatchObject({ fieldName: 'approvedBy_p1', fieldValue: 'Erik Holm', hasAppearance: true, readOnly: true });
 
       // The default render (no annotationMode given, as PageRenderer calls it) is AnnotationMode.ENABLE: it paints
-      // the widget's appearance stream on the page canvas.
-      expect(await paintedAnnotations(pdfjs, page)).toEqual([widgets[0].id]);
+      // the widget's appearance stream, value included, on the page canvas.
+      expect(await paintedAnnotationText(pdfjs, page)).toEqual({ [widgets[0].id]: 'Erik Holm' });
       expect(await paintedAnnotations(pdfjs, page, pdfjs.AnnotationMode.ENABLE)).toEqual([widgets[0].id]);
       // DISABLE would paint no annotations at all: the assertion above is about the field, not a stray op.
       expect(await paintedAnnotations(pdfjs, page, pdfjs.AnnotationMode.DISABLE)).toEqual([]);

@@ -67,6 +67,9 @@ export interface WatermarkOptions {
   color?: string;
 }
 
+/** How a viewer shows the document's form fields: see `WebViewerOptions.formMode`. */
+export type FormMode = 'interactive' | 'static';
+
 export interface SDKPermissions {
   canAddAnnotations?: boolean;
   canEditAnnotations?: boolean;
@@ -166,6 +169,19 @@ export interface WebViewerOptions {
   canAddAnnotations?: boolean;
   canEditAnnotations?: boolean;
   canDeleteAnnotations?: boolean;
+  /**
+   * How the document's form fields are shown (default `'interactive'`).
+   * - `'interactive'`: the PDF's AcroForm fields are read into the FormManager and drawn as fillable fields over the
+   *   page, with the form filler bar on the View tab and the Forms tab offered.
+   * - `'static'`: the page is shown exactly as the PDF draws it: pdf.js paints each field's own appearance stream
+   *   (`/AP`) onto the page, so a filled value shows when the PDF carries one. No fields are read from the PDF, no
+   *   field is drawn over the page (fields given through `formFields`, `initialFormFields` or `formManager` included:
+   *   they stay in the FormManager, for the instance API), there is no filler bar or Forms tab, nothing can be
+   *   filled, and the PDF's signature fields are not offered for signing. Annotations, search, zoom, print, download and the signature tool are unaffected.
+   *   For a record that may only be read, such as a sealed or released PDF.
+   * Switching from `'static'` to `'interactive'` while a document is open reads that document's fields then.
+   */
+  formMode?: FormMode;
   /** Custom or pre-populated FormManager instance. */
   formManager?: FormManager;
   /**

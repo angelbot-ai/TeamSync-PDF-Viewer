@@ -2,6 +2,19 @@
 
 All notable changes to `teamsync-pdf-viewer` are documented here.
 
+## [2.5.0] — 2026-12-09
+
+### Static Form Mode (`formMode`)
+- **New option `formMode: 'interactive' | 'static'`** on `TeamSyncViewer` / `WebViewerOptions` (type `FormMode` is exported). The default, `'interactive'`, behaves exactly as before.
+- **`'static'` shows a filled form as the page draws it**, for finished documents such as an approved record:
+  - No AcroForm ingestion: the viewer does not read the PDF's fields.
+  - No field overlay (the HTML boxes drawn over each field), including fields the host passes through `formFields`, `initialFormFields` or `formManager`; those stay in the `FormManager`, only undrawn.
+  - No form filler bar ("Export JSON" / "Download filled PDF"), no Forms tab (it is hidden and `UI.setActiveTab('Forms')` is refused, as with `permissions.canCreateForms: false`), no signature index flags, and nothing can be filled.
+  - The page render is unchanged: pdf.js's default annotation mode paints each widget's own appearance stream (`/AP`) on the canvas, so filled fields that carry one show their value. A field with a value but no `/AP`, in a PDF with `NeedAppearances` false, shows empty.
+  - Annotations, search, zoom, print, download and the signature tool are not affected. Since no fields are read, a download or print does not re-write the PDF's own fields (the form-baking step has nothing to bake).
+  - Switching `'static'` → `'interactive'` while a document is open reads its fields then (once).
+- **Tests**: Vitest component tests (`StaticForms.test.tsx`), and real pdf.js tests (`staticFormAppearance.test.ts`) on a PDF built like an approved record (values with appearance streams, `NeedAppearances` false, read-only fields) proving the default render paints the field and that a field without `/AP` is not painted.
+
 ## [2.4.1] — 2026-12-06
 
 ### Sealed Signatures Are Not Fields to Sign

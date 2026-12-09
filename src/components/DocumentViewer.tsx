@@ -127,6 +127,12 @@ interface DocumentViewerProps {
   ) => string | { url: string; page?: number } | Promise<string | { url: string; page?: number } | null> | null;
   onLinkClick?: (event: LinkClickEvent) => boolean | void | Promise<void>;
   formManager?: FormManager;
+  /**
+   * Static form mode (WebViewerOptions.formMode 'static'): no form layer at all. The page shows the fields as the PDF
+   * draws them; no field overlay, no Forms toolbar, no filler bar, no signature index flags. The FormManager still
+   * serves the signature tool's signer defaults.
+   */
+  staticForms?: boolean;
   setActiveTab?: (tab: string) => void;
   onDownloadFilledPdf?: () => void;
   highlightedRoleId?: string | null;
@@ -151,11 +157,14 @@ export default function DocumentViewer({
   resolveLinkUrl,
   onLinkClick,
   formManager,
+  staticForms = false,
   setActiveTab,
   onDownloadFilledPdf,
   highlightedRoleId,
   worker,
 }: DocumentViewerProps) {
+  // The form layer (overlay, toolbars, flags) works on this; the signature tool keeps using formManager itself.
+  const formLayerManager = staticForms ? undefined : formManager;
   const containerRef = useRef<HTMLDivElement>(null);
   const bus = useViewerBus();
   const [activeFormTool, setActiveFormTool] = useState<FormToolType>('select');
@@ -578,10 +587,10 @@ export default function DocumentViewer({
 
   // Smooth scroll document to active form field during form flow navigation
   useEffect(() => {
-    if (!formManager) return;
-    const unsub = formManager.onActiveFieldChange((fieldId) => {
+    if (!formLayerManager) return;
+    const unsub = formLayerManager.onActiveFieldChange((fieldId) => {
       if (!fieldId) return;
-      const target = formManager.getFields().find((f) => f.id === fieldId);
+      const target = formLayerManager.getFields().find((f) => f.id === fieldId);
       if (!target) return;
 
       if (pageTransition !== 'continuous' && target.pageIndex !== pageNum) {
@@ -609,7 +618,7 @@ export default function DocumentViewer({
       }
     });
     return unsub;
-  }, [formManager, pageTransition, pageNum, rowIndexOfPage, rowLayout.tops, scale]);
+  }, [formLayerManager, pageTransition, pageNum, rowIndexOfPage, rowLayout.tops, scale]);
 
   // The annotation list lives in the AnnotationManager (undo/redo, permissions, events, XFDF).
   const annotations = useSyncExternalStore(annotationManager.subscribe, annotationManager.getSnapshot, annotationManager.getSnapshot);
@@ -2233,11 +2242,11 @@ export default function DocumentViewer({
       )}
 
       {/* Forms Builder Sub-toolbar */}
-      {activeTab === 'Forms' && formManager && (
+      {activeTab === 'Forms' && formLayerManager && (
         <FormsToolbar
           activeTool={activeFormTool}
           setActiveTool={setActiveFormTool}
-          formManager={formManager}
+          formManager={formLayerManager}
           onSwitchToView={() => setActiveTab?.('View')}
           showFlowOrder={showFlowOrder}
           setShowFlowOrder={setShowFlowOrder}
@@ -2247,9 +2256,9 @@ export default function DocumentViewer({
       )}
 
       {/* Forms View Filler Actions */}
-      {activeTab === 'View' && formManager && (
+      {activeTab === 'View' && formLayerManager && (
         <FormFillerActions
-          formManager={formManager}
+          formManager={formLayerManager}
           onDownloadFilledPdf={onDownloadFilledPdf}
         />
       )}
@@ -2581,7 +2590,7 @@ export default function DocumentViewer({
                         onRendered={handlePageRendered}
                         hideAnnotationsUntilPageRendered={hideAnnotationsUntilPageRendered}
                         onLinkClick={handleLinkClick}
-                        formManager={formManager}
+                        formManager={formLayerManager}
                         activeFormTool={activeFormTool}
                         setActiveFormTool={setActiveFormTool}
                         canFillForms={permissions?.canFillForms !== false}
@@ -2878,9 +2887,9 @@ export default function DocumentViewer({
             )}
 
             {/* Signature Sticky / Index Flags attached to the side of the viewer */}
-            {formManager && (
+            {formLayerManager && (
               <SignatureIndexFlags
-                formManager={formManager}
+                formManager={formLayerManager}
                 activeTab={activeTab}
                 onJumpToPage={(p) => scrollToPage(p, { smooth: true })}
               />

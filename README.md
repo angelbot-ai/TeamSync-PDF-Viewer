@@ -224,6 +224,19 @@ function ContractSigningPortal() {
 }
 ```
 
+### Showing a Filled Form As the Page (`formMode`, v2.5)
+
+To show a finished document (an approved record, a released copy) without its form controls, pass `formMode="static"`:
+
+```tsx
+<TeamSyncViewer initialDoc="/approved-record.pdf" readOnly formMode="static" />
+```
+
+- `formMode: 'interactive' | 'static'`, default `'interactive'` (unchanged behaviour).
+- `'static'`: the page is shown as the PDF itself draws it. The viewer reads no form fields from the PDF and draws no field boxes over the page (fields passed through `formFields`, `initialFormFields` or `formManager` are not drawn either); there is no form filler bar and no Forms tab, and nothing can be filled.
+- A filled field shows only if the PDF carries its appearance (an `/AP` stream), as PDFs filled by a PDF library normally do. A field with a value but no appearance, in a PDF that sets `NeedAppearances` false, shows empty.
+- Annotations, search, zoom, print, download and the signature tool are not affected. Switching from `'static'` to `'interactive'` while a document is open reads its fields then.
+
 ---
 
 ## 🛠️ Local Development Quick Start

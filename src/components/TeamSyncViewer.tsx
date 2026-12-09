@@ -144,7 +144,10 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
     initialFormFields,
     initialFormData,
     onTabChanged,
+    formMode,
   } = props;
+  // 'static': the page as the PDF draws it, no form layer (see WebViewerOptions.formMode).
+  const staticForms = formMode === 'static';
 
   // Latest props for callbacks/bindings that must not re-subscribe on every render.
   const latest = useRef(props);
@@ -426,10 +429,11 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
       canEditAnnotations: permissions?.canEditAnnotations ?? canEditAnnotations ?? enableAnnotations !== false,
       canDeleteAnnotations: permissions?.canDeleteAnnotations ?? canDeleteAnnotations ?? enableAnnotations !== false,
       canRedact: permissions?.canRedact ?? enableRedactions ?? true,
-      canCreateForms: permissions?.canCreateForms ?? true,
-      canFillForms: permissions?.canFillForms ?? true,
+      // Static forms: no Forms tab and nothing to fill, whatever the host's permissions say.
+      canCreateForms: staticForms ? false : permissions?.canCreateForms ?? true,
+      canFillForms: staticForms ? false : permissions?.canFillForms ?? true,
     };
-  }, [readOnly, permissions, canAddAnnotations, canEditAnnotations, canDeleteAnnotations, enableAnnotations, enableRedactions]);
+  }, [readOnly, permissions, canAddAnnotations, canEditAnnotations, canDeleteAnnotations, enableAnnotations, enableRedactions, staticForms]);
   const annotationsEnabled = !readOnly && enableAnnotations !== false;
 
   useEffect(() => {
@@ -647,6 +651,51 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
     };
   }, []);
 
+  // Reads the PDF's AcroForm fields into the FormManager in the background, when it holds none yet (Item 8).
+  const ingestAcroForm = useCallback(
+    (doc: pdfjsLib.PDFDocumentProxy) => {
+      if (formManager.getFields().length > 0) return;
+      let cancelled = false;
+      const cancelFn = () => {
+        cancelled = true;
+      };
+      activeIngestionRef.current = { cancel: cancelFn };
+
+      (async () => {
+        try {
+          const ingested = await extractAcroFormFields(doc, undefined, {
+            viewportPage: pageRef.current.current,
+            isCancelled: () => cancelled || pdfDocRef.current !== doc,
+          });
+          if (cancelled || pdfDocRef.current !== doc) return;
+
+          if (ingested.fields.length > 0) {
+            formManager.setFields(ingested.fields, false);
+            if (Object.keys(ingested.values).length > 0) {
+              formManager.setValues(ingested.values, { force: true });
+            }
+          }
+        } catch (e) {
+          console.warn('[teamsync-pdf-viewer] Failed to ingest AcroForm fields in background:', e);
+        } finally {
+          if (activeIngestionRef.current?.cancel === cancelFn) {
+            activeIngestionRef.current = null;
+          }
+        }
+      })();
+    },
+    [formManager]
+  );
+
+  // formMode 'static' -> 'interactive' while a document is open: read its fields now (a load in static mode skipped it).
+  const prevStaticFormsRef = useRef(staticForms);
+  useEffect(() => {
+    const wasStatic = prevStaticFormsRef.current;
+    prevStaticFormsRef.current = staticForms;
+    const doc = pdfDocRef.current;
+    if (wasStatic && !staticForms && doc && !activeIngestionRef.current) ingestAcroForm(doc);
+  }, [staticForms, ingestAcroForm]);
+
   // ---- DocumentViewer callbacks ----------------------------------------------------------------
   const handleDocumentLoaded = useCallback(
     async (doc: pdfjsLib.PDFDocumentProxy, url: string) => {
@@ -666,39 +715,11 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
       bus.emit('documentLoaded', { url: reportedUrl, numPages: doc.numPages });
       latest.current.onDocumentLoaded?.({ url: reportedUrl, numPages: doc.numPages });
 
-      // Ingest existing AcroForm fields in the background without blocking documentLoaded (Item 8)
-      if (formManager.getFields().length === 0) {
-        let cancelled = false;
-        const cancelFn = () => {
-          cancelled = true;
-        };
-        activeIngestionRef.current = { cancel: cancelFn };
-
-        (async () => {
-          try {
-            const ingested = await extractAcroFormFields(doc, undefined, {
-              viewportPage: pageRef.current.current,
-              isCancelled: () => cancelled || pdfDocRef.current !== doc,
-            });
-            if (cancelled || pdfDocRef.current !== doc) return;
-
-            if (ingested.fields.length > 0) {
-              formManager.setFields(ingested.fields, false);
-              if (Object.keys(ingested.values).length > 0) {
-                formManager.setValues(ingested.values, { force: true });
-              }
-            }
-          } catch (e) {
-            console.warn('[teamsync-pdf-viewer] Failed to ingest AcroForm fields in background:', e);
-          } finally {
-            if (activeIngestionRef.current?.cancel === cancelFn) {
-              activeIngestionRef.current = null;
-            }
-          }
-        })();
-      }
+      // Ingest existing AcroForm fields in the background without blocking documentLoaded (Item 8). Not in static
+      // form mode: the page shows the fields as the PDF draws them (see the formMode effect above for a later switch).
+      if (latest.current.formMode !== 'static') ingestAcroForm(doc);
     },
-    [bus, annotationManager, formManager]
+    [bus, annotationManager, ingestAcroForm]
   );
 
   const handleLoadError = useCallback(
@@ -1039,6 +1060,7 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
             resolveLinkUrl={resolveLinkUrl}
             onLinkClick={onLinkClick}
             formManager={formManager}
+            staticForms={staticForms}
             setActiveTab={handleSetActiveTab}
             onDownloadFilledPdf={props.allowDownload === false ? undefined : () => bus.emit('action-download')}
             highlightedRoleId={highlightedRoleId}

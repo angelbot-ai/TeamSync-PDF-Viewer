@@ -33,6 +33,7 @@ export type {
   Redaction,
   WatermarkOptions,
   SDKPermissions,
+  FormMode,
   ViewerUser,
   InitialScale,
   ViewerEventMap,

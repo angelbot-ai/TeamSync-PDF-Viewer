@@ -1,6 +1,6 @@
 {
   "name": "@angelbot-ai-pvt-ltd/teamsync-pdf-viewer",
-  "version": "2.4.1",
+  "version": "2.5.0",
   "license": "CPAL-1.0",
   "description": "TeamSync PDF Viewer SDK — client-side PDF viewing, annotation, search, redaction and watermarking for React.",
   "type": "module",

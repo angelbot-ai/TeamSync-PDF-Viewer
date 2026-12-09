@@ -10,7 +10,7 @@ import { buildPdfBytes, type ExportOptions } from './export';
 import type { Annotation } from '../annotations/types';
 import { AnnotationManager } from '../annotations/AnnotationManager';
 import { createGeometryResolver } from '../annotations/geometry';
-import type { Redaction, WatermarkOptions, ViewerEventMap, ViewerEventType, TransientHighlight, ViewerUser } from './types';
+import type { Redaction, WatermarkOptions, ViewerEventMap, ViewerEventType, TransientHighlight, ViewerUser, FormMode } from './types';
 import { searchPdfText, type SearchResult } from '../hooks/usePdfSearch';
 import { copyTextToClipboard } from '../utils/clipboardUtils';
 import { FormManager } from '../forms/FormManager';
@@ -83,6 +83,8 @@ export interface ViewerBinding {
   getTransientHighlights(): TransientHighlight[];
   setTransientHighlights(highlights: TransientHighlight[]): void;
   getActiveTab?(): string;
+  /** The viewer's `formMode`; in 'static' mode exports carry no form fields. */
+  getFormMode?(): FormMode | undefined;
 }
 
 const noBinding = (): never => {
@@ -612,8 +614,8 @@ export class WebViewerInstance {
   }
 
   /**
-   * Build the exported PDF (annotations + watermark baked, redacted pages rasterized).
-   * Uses the bytes of the loaded document; never re-fetches the URL.
+   * Build the exported PDF (annotations + watermark baked, redacted pages rasterized, form fields written in; in
+   * static form mode no form fields are written). Uses the bytes of the loaded document; never re-fetches the URL.
    */
   async getFileData(options: ExportOptions = {}): Promise<Uint8Array> {
     const b = this.binding ?? noBinding();
@@ -628,6 +630,9 @@ export class WebViewerInstance {
       return response.arrayBuffer();
     };
 
+    // Static form mode shows the page as the PDF draws it, so an export writes no form fields either: whatever the
+    // FormManager holds (host fields, fields read before a switch to static) stays out of the file.
+    const staticForms = b.getFormMode?.() === 'static';
     return buildPdfBytes(
       {
         getSourceBytes,
@@ -636,8 +641,8 @@ export class WebViewerInstance {
         redactions: b.getRedactions(),
         watermark: b.getWatermark(),
         signerName: this.formManager.getEffectiveSignerName() || b.getCurrentUserName(),
-        formFields: this.formManager.getFields(),
-        formData: this.formManager.getValues(),
+        formFields: staticForms ? [] : this.formManager.getFields(),
+        formData: staticForms ? {} : this.formManager.getValues(),
       },
       options
     );

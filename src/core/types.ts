@@ -67,6 +67,9 @@ export interface WatermarkOptions {
   color?: string;
 }
 
+/** How a viewer shows the document's form fields: see `WebViewerOptions.formMode`. */
+export type FormMode = 'interactive' | 'static';
+
 export interface SDKPermissions {
   canAddAnnotations?: boolean;
   canEditAnnotations?: boolean;
@@ -166,6 +169,23 @@ export interface WebViewerOptions {
   canAddAnnotations?: boolean;
   canEditAnnotations?: boolean;
   canDeleteAnnotations?: boolean;
+  /**
+   * How the document's form fields are shown (default `'interactive'`).
+   * - `'interactive'`: the PDF's AcroForm fields are read into the FormManager and drawn as fillable fields over the
+   *   page, with the form filler bar on the View tab and the Forms tab offered.
+   * - `'static'`: the page is shown as the PDF draws it, for a record that may only be read (a sealed or released
+   *   PDF). A filled field shows when the PDF carries its appearance stream (`/AP`): pdf.js paints it onto the page.
+   *   (When the PDF sets `NeedAppearances` true, pdf.js draws text and choice fields from their value instead.)
+   *   No fields are read from the PDF and none is drawn over the page; fields given through `formFields`,
+   *   `initialFormFields` or `formManager` are not drawn either (they stay in the FormManager, for the instance API).
+   *   No filler bar, no Forms tab, no signature index flags; the PDF's signature fields are not offered for signing.
+   *   Nothing can be filled: the FormManager is set read-only (as with `readOnly`), so `setFormData` changes nothing,
+   *   and a FormManager the host passes in is changed too. An export (download, print, `getFileData`) writes no form
+   *   fields. Field values are pixels on the page only: not in the text layer, so not selectable or searchable.
+   *   Annotations, search, zoom, print, download and the signature tool are unaffected.
+   * Switching from `'static'` to `'interactive'` while a document is open reads that document's fields then.
+   */
+  formMode?: FormMode;
   /** Custom or pre-populated FormManager instance. */
   formManager?: FormManager;
   /**

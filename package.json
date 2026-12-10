@@ -76,25 +76,25 @@
     "react-dom": "^18.2.0 || ^19.0.0"
   },
   "dependencies": {
-    "lucide-react": "^1.80.0",
+    "lucide-react": "^1.88.0",
     "pdf-lib": "^1.17.1"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.2",
-    "@types/node": "^26.6.10",
-    "@types/react": "^19.3.2",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.3",
-    "@vitejs/plugin-react": "^6.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "jsdom": "^31.0.1",
-    "oxlint": "^1.95.0",
+    "oxlint": "^1.96.0",
     "pdfjs-dist": "^6.5.438",
     "publint": "^0.3.12",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "typescript": "^5.9.3",
-    "vite": "^8.3.8",
+    "vite": "^8.4.1",
     "vite-plugin-dts": "^5.1.2",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "undici": "^8.12.3",

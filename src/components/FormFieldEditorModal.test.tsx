@@ -55,10 +55,6 @@ describe('FormFieldEditorModal', () => {
     expect(container.textContent).toContain('Type: text');
 
     // Change label and toggle required
-    const inputs = container.querySelectorAll('input');
-    const nameInput = inputs[0];
-    const labelInput = inputs[1];
-    const placeholderInput = inputs[2];
     const requiredCheckbox = container.querySelector('#field-required') as HTMLInputElement;
 
     await act(async () => {

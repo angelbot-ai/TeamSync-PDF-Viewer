@@ -15,7 +15,9 @@ import PageRenderer from './PageRenderer';
 import type { Annotation } from '../annotations/types';
 import { newAnnotationId, generateSecureId } from '../annotations/ids';
 import type { AnnotationManager } from '../annotations/AnnotationManager';
-import type { Redaction, WatermarkOptions, SDKPermissions, PdfAssetPaths, TransientHighlight, ToolMode, InitialScale, LinkClickEvent, WebViewerInstance, LoadProgressInfo } from '../core/types';
+import type { Redaction, WatermarkOptions, SDKPermissions, PdfAssetPaths, TransientHighlight, ToolMode, InitialScale, LinkClickEvent, WebViewerInstance, LoadProgressInfo, AnnotationToolName } from '../core/types';
+import { useViewerCustomization } from '../core/customization';
+import { ViewerModalPortal } from './ViewerModalPortal';
 import { parseLinkTarget } from '../utils/linkUtils';
 import TextSelectionTooltip from './TextSelectionTooltip';
 import { findRegexRedactions } from '../utils/findRegexRedactions';
@@ -133,6 +135,13 @@ interface DocumentViewerProps {
    * serves the signature tool's signer defaults.
    */
   staticForms?: boolean;
+  /** Read-only form mode (`formMode === 'readonly'`): renders host fields and values non-editably without the filler bar. */
+  readonlyForms?: boolean;
+  /** Controls whether PDF.js paints native AcroForm widgets inside page canvases. */
+  renderPdfFormFields?: boolean;
+  annotationTools?: AnnotationToolName[];
+  formTools?: FormToolType[];
+  disabledTools?: Set<string>;
   setActiveTab?: (tab: string) => void;
   onDownloadFilledPdf?: () => void;
   highlightedRoleId?: string | null;
@@ -158,13 +167,21 @@ export default function DocumentViewer({
   onLinkClick,
   formManager,
   staticForms = false,
+  readonlyForms = false,
+  renderPdfFormFields = true,
+  annotationTools,
+  formTools,
+  disabledTools,
   setActiveTab,
   onDownloadFilledPdf,
   highlightedRoleId,
   worker,
 }: DocumentViewerProps) {
+  const { labels, components } = useViewerCustomization();
   // The form layer (overlay, toolbars, flags) works on this; the signature tool keeps using formManager itself.
   const formLayerManager = staticForms ? undefined : formManager;
+  const isAnnotToolVisible = (tool: AnnotationToolName) => !annotationTools || annotationTools.includes(tool);
+  const isToolDisabled = (tool: string) => Boolean(disabledTools?.has(tool));
   const containerRef = useRef<HTMLDivElement>(null);
   const bus = useViewerBus();
   const [activeFormTool, setActiveFormTool] = useState<FormToolType>('select');
@@ -211,11 +228,8 @@ export default function DocumentViewer({
 
   // Latest-callback refs: parents may pass inline functions without re-triggering effects.
   const callbacksRef = useRef({ onRedactionsChange, onRedactionsApplied, onDocumentLoaded, onLoadError, onFirstPageRendered, onLoadProgress, onPageRendered, onPageChange });
-  callbacksRef.current = { onRedactionsChange, onRedactionsApplied, onDocumentLoaded, onLoadError, onFirstPageRendered, onLoadProgress, onPageRendered, onPageChange };
   const assetsRef = useRef(assets);
-  assetsRef.current = assets;
   const workerRef = useRef(worker);
-  workerRef.current = worker;
 
   const resolveWorker = useCallback(() => {
     if (workerRef.current && !(workerRef.current as any).destroyed) {
@@ -225,19 +239,27 @@ export default function DocumentViewer({
   }, []);
 
   const httpHeadersRef = useRef(httpHeaders);
-  httpHeadersRef.current = httpHeaders;
   const customHeadersRef = useRef(customHeaders);
-  customHeadersRef.current = customHeaders;
   const rangeChunkSizeRef = useRef(rangeChunkSize);
-  rangeChunkSizeRef.current = rangeChunkSize;
   const disableStreamRef = useRef(disableStream);
-  disableStreamRef.current = disableStream;
   const disableAutoFetchRef = useRef(disableAutoFetch);
-  disableAutoFetchRef.current = disableAutoFetch;
   const disableRangeRef = useRef(disableRange);
-  disableRangeRef.current = disableRange;
   const passwordRef = useRef(password);
-  passwordRef.current = password;
+
+  const setScaleRef = useRef(setScale);
+  useEffect(() => {
+    callbacksRef.current = { onRedactionsChange, onRedactionsApplied, onDocumentLoaded, onLoadError, onFirstPageRendered, onLoadProgress, onPageRendered, onPageChange };
+    assetsRef.current = assets;
+    workerRef.current = worker;
+    httpHeadersRef.current = httpHeaders;
+    customHeadersRef.current = customHeaders;
+    rangeChunkSizeRef.current = rangeChunkSize;
+    disableStreamRef.current = disableStream;
+    disableAutoFetchRef.current = disableAutoFetch;
+    disableRangeRef.current = disableRange;
+    passwordRef.current = password;
+    setScaleRef.current = setScale;
+  });
 
   const resolveNetworkParams = useCallback(() => {
     const headers = { ...(customHeadersRef.current || {}), ...(httpHeadersRef.current || {}) };
@@ -497,14 +519,17 @@ export default function DocumentViewer({
   }, [rows, scale, dimsFor]);
 
   const rowsRef = useRef(rows);
-  rowsRef.current = rows;
   const scaleRef = useRef(scale);
-  scaleRef.current = scale;
   const rowLayoutRef = useRef(rowLayout);
-  rowLayoutRef.current = rowLayout;
   const pageTransitionRef = useRef(pageTransition);
-  pageTransitionRef.current = pageTransition;
+  const [visibleRow, setVisibleRow] = useState(0);
   const visibleRowRef = useRef(0);
+  useEffect(() => {
+    rowsRef.current = rows;
+    scaleRef.current = scale;
+    rowLayoutRef.current = rowLayout;
+    pageTransitionRef.current = pageTransition;
+  });
 
   const rowIndexOfPage = useCallback((p: number) => rows.findIndex(row => row.includes(p)), [rows]);
 
@@ -620,12 +645,27 @@ export default function DocumentViewer({
     return unsub;
   }, [formLayerManager, pageTransition, pageNum, rowIndexOfPage, rowLayout.tops, scale]);
 
+  // Style State (declared before effects referencing its setters)
+  const [currentColor, setCurrentColor] = useState('#d32f2f');
+  const [currentStrokeWidth, setCurrentStrokeWidth] = useState(2);
+  const [currentOpacity, setCurrentOpacity] = useState(0.8);
+
   // The annotation list lives in the AnnotationManager (undo/redo, permissions, events, XFDF).
   const annotations = useSyncExternalStore(annotationManager.subscribe, annotationManager.getSnapshot, annotationManager.getSnapshot);
-  const [activeTool, setActiveTool] = useState<ToolMode>(defaultTool);
-  
-  // Set default tools when switching tabs
-  useEffect(() => {
+  const [activeTool, setActiveTool] = useState<ToolMode>(() => {
+    if (activeTab === 'Annotate') return 'highlight';
+    if (activeTab === 'Shapes') return 'rectangle';
+    if (activeTab === 'Fill and Sign') return 'signature';
+    return defaultTool;
+  });
+
+  // Click-to-place signature tool: where the signer clicked (unrotated base page space) while the capture dialog is open.
+  const [pendingSignature, setPendingSignature] = useState<{ pageIndex: number; x: number; y: number } | null>(null);
+
+  // Adjust default tool synchronously when activeTab / defaultTool props change (without cascading effect renders)
+  const [prevToolSync, setPrevToolSync] = useState({ activeTab, defaultTool });
+  if (prevToolSync.activeTab !== activeTab || prevToolSync.defaultTool !== defaultTool) {
+    setPrevToolSync({ activeTab, defaultTool });
     if (activeTab === 'Annotate') {
       setActiveTool('highlight');
       setCurrentColor('#fbc02d');
@@ -639,19 +679,14 @@ export default function DocumentViewer({
       setActiveTool('signature');
     } else if (activeTab === 'View') {
       setActiveTool(defaultTool);
+      setPendingSignature(null);
     }
-  }, [activeTab, defaultTool]);
+  }
 
   useEffect(() => {
     bus.emit('action-tool-changed', { tool: activeTool });
   }, [activeTool, bus]);
   
-
-
-  // Style State
-  const [currentColor, setCurrentColor] = useState('#d32f2f');
-  const [currentStrokeWidth, setCurrentStrokeWidth] = useState(2);
-  const [currentOpacity, setCurrentOpacity] = useState(0.8);
 
   const [isDrawing, setIsDrawing] = useState(false);
   const [activeDrawingPageNum, setActiveDrawingPageNum] = useState<number | null>(null);
@@ -668,8 +703,6 @@ export default function DocumentViewer({
   const [contextMenuPos, setContextMenuPos] = useState<{ top: number; left: number } | null>(null);
   const [isLinkModalOpen, setIsLinkModalOpen] = useState(false);
   const justCreatedLinkRef = useRef(false);
-  // Click-to-place signature tool: where the signer clicked (unrotated base page space) while the capture dialog is open.
-  const [pendingSignature, setPendingSignature] = useState<{ pageIndex: number; x: number; y: number } | null>(null);
   // Page a signature-tool mousedown started on, and a guard so a slow image decode cannot admit a second dialog.
   const signatureDownPageRef = useRef<number | null>(null);
   const signaturePlacingRef = useRef(false);
@@ -677,13 +710,20 @@ export default function DocumentViewer({
   const clipboardAnnotationRef = useRef<Annotation | null>(null);
 
 
-  // Disarming the tool (host calls setToolMode('select')) closes an open signature dialog.
+  // Sync activeToolRef & disarm signature dialog cleanly without effect-delayed teardown
+  const selectTool = useCallback((tool: ToolMode) => {
+    activeToolRef.current = tool;
+    setActiveTool(tool);
+    if (tool !== 'signature') {
+      setPendingSignature(null);
+    }
+  }, []);
+
   useEffect(() => {
     activeToolRef.current = activeTool;
-    if (activeTool !== 'signature') setPendingSignature(null);
   }, [activeTool]);
 
-  useBusEvent<{ tool: ToolMode }>('action-set-tool', (d) => setActiveTool(d?.tool ?? null));
+  useBusEvent<{ tool: ToolMode }>('action-set-tool', (d) => selectTool(d?.tool ?? null));
 
   useEffect(() => {
     const handleSelection = () => {
@@ -694,6 +734,7 @@ export default function DocumentViewer({
     return () => document.removeEventListener('selectionchange', handleSelection);
   }, [bus]);
 
+  const initialScrollDoneRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
   const zoomFocusRef = useRef<{vx: number | null, vy: number | null}>({ vx: null, vy: null });
   const prevScaleRef = useRef(scale);
   const isProgrammaticScaleRef = useRef(false);
@@ -839,9 +880,11 @@ export default function DocumentViewer({
   } | null>(null);
 
   const latestResizingAnnRef = useRef<Annotation | null>(null);
-  latestResizingAnnRef.current = liveResizingAnn;
   const latestMovingAnnRef = useRef<Annotation | null>(null);
-  latestMovingAnnRef.current = liveMovingAnn;
+  useEffect(() => {
+    latestResizingAnnRef.current = liveResizingAnn;
+    latestMovingAnnRef.current = liveMovingAnn;
+  });
 
   const handleStartResize = useCallback((id: string, handle: string, e: React.MouseEvent, pageNum: number) => {
     const ann = annotations.find(a => a.id === id);
@@ -895,7 +938,7 @@ export default function DocumentViewer({
       if (ann.color) setCurrentColor(ann.color);
       setSelectedAnnotationId(id);
     }
-  }, [annotations, annotationManager, permissions]);
+  }, [annotations, annotationManager, permissions?.canEditAnnotations]);
 
   useEffect(() => {
     const handleWindowMouseMove = (e: MouseEvent) => {
@@ -1176,9 +1219,9 @@ export default function DocumentViewer({
         if (!cancelled) setAutoRedactions(results);
       });
       return () => { cancelled = true; };
-    } else {
-      setAutoRedactions([]);
     }
+    const t = setTimeout(() => setAutoRedactions([]), 0);
+    return () => clearTimeout(t);
   }, [pdfDoc, regexRedactions]);
 
   const [isCommitModalOpen, setIsCommitModalOpen] = useState(false);
@@ -1210,7 +1253,8 @@ export default function DocumentViewer({
 
   useEffect(() => {
     if (searchResults.length === 0) {
-      setActiveSearchResult(null);
+      const t = setTimeout(() => setActiveSearchResult(null), 0);
+      return () => clearTimeout(t);
     }
   }, [searchResults]);
 
@@ -1220,12 +1264,17 @@ export default function DocumentViewer({
   const loadTelemetryRef = useRef<LoadProgressInfo>({ bytesLoaded: 0, totalBytes: 0, rangeRequests: 0 });
   const triggerLazyScanRef = useRef<(() => void) | null>(null);
   const activeScanRef = useRef<{ cancel: () => void } | null>(null);
-
-  useEffect(() => {
+  const [prevLoadDocKey, setPrevLoadDocKey] = useState({ initialDoc, loadNonce });
+  if (prevLoadDocKey.initialDoc !== initialDoc || prevLoadDocKey.loadNonce !== loadNonce) {
+    setPrevLoadDocKey({ initialDoc, loadNonce });
     setPdfDoc(null);
     setLoadError(null);
     setPageNum(1);
     setPageDims([]);
+    setVisibleRow(0);
+  }
+
+  useEffect(() => {
     firstPageRenderedRef.current = false;
     loadTelemetryRef.current = { bytesLoaded: 0, totalBytes: 0, rangeRequests: 0 };
     if (!initialDoc) return;
@@ -1342,7 +1391,7 @@ export default function DocumentViewer({
               if (computedScale !== null && Number.isFinite(computedScale) && computedScale > 0) {
                 isProgrammaticScaleRef.current = true;
                 initialFitDoneRef.current = true;
-                setScale(computedScale);
+                setScaleRef.current(computedScale);
               }
             }
           }
@@ -1368,7 +1417,7 @@ export default function DocumentViewer({
         loadingTask.destroy().catch(() => {});
       }
     };
-  }, [initialDoc, loadNonce, withCredentials, rotation]);
+  }, [initialDoc, loadNonce, withCredentials, rotation, resolveNetworkParams, resolveWorker]);
 
   const startLazyScan = useCallback((doc: pdfjsLib.PDFDocumentProxy, p1Dim: { width: number; height: number }, rot: number) => {
     if (activeScanRef.current) {
@@ -1485,7 +1534,6 @@ export default function DocumentViewer({
 
   // Scroll to the target page (page ?? initialPage) as soon as row geometry is known,
   // and handle subsequent page/initialPage prop updates when citations are clicked.
-  const initialScrollDoneRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
   const lastTargetPageRef = useRef<number | undefined>(undefined);
   useEffect(() => {
     const target = page ?? initialPage;
@@ -2050,7 +2098,11 @@ export default function DocumentViewer({
       top: e.currentTarget.scrollTop,
       left: e.currentTarget.scrollLeft
     });
-    visibleRowRef.current = rowIndexAtOffset(e.currentTarget.scrollTop);
+    const nextRow = rowIndexAtOffset(e.currentTarget.scrollTop);
+    visibleRowRef.current = nextRow;
+    if (nextRow !== visibleRow) {
+      setVisibleRow(nextRow);
+    }
   };
 
   useEffect(() => {
@@ -2072,6 +2124,7 @@ export default function DocumentViewer({
           pdfDoc={pdfDoc}
           pageNum={pageNum}
           setPageNum={(p) => scrollToPage(p)}
+          renderPdfFormFields={renderPdfFormFields}
         />
       )}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, backgroundColor: 'var(--bg-color)', overflow: 'hidden' }}>
@@ -2110,42 +2163,68 @@ export default function DocumentViewer({
       )}
       {/* Sub-toolbar */}
       {activeTab === 'Annotate' && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 16px', backgroundColor: '#fff', borderBottom: '1px solid var(--border-color)', height: '40px' }}>
+        <div className="tspdf-subtoolbar" style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 16px', backgroundColor: 'var(--toolbar-bg, #fff)', borderBottom: '1px solid var(--border-color)', height: '40px' }}>
           <ToolButton icon={<Undo2 size={16} />} disabled={!annotationManager.canUndo} onClick={handleUndo} label="Undo" />
           <ToolButton icon={<Redo2 size={16} />} disabled={!annotationManager.canRedo} onClick={handleRedo} label="Redo" />
           <div style={{ width: '1px', height: '24px', backgroundColor: 'var(--border-color)', margin: '0 4px' }} />
 
-          <ToolButton icon={<Highlighter size={16} />} active={activeTool === 'highlight'} onClick={() => { setActiveTool('highlight'); setCurrentColor('#fbc02d'); setCurrentOpacity(0.5); setCurrentStrokeWidth(16); }} label="Text Highlight" />
-          <ToolButton icon={<Underline size={16} />} active={activeTool === 'underline'} onClick={() => { setActiveTool('underline'); setCurrentColor('#d32f2f'); setCurrentOpacity(1); setCurrentStrokeWidth(2); }} label="Underline" />
-          <ToolButton icon={<Strikethrough size={16} />} active={activeTool === 'strikeout'} onClick={() => { setActiveTool('strikeout'); setCurrentColor('#d32f2f'); setCurrentOpacity(1); setCurrentStrokeWidth(2); }} label="Strikeout" />
-          <ToolButton icon={<SquigglyIcon size={16} />} active={activeTool === 'squiggly'} onClick={() => { setActiveTool('squiggly'); setCurrentColor('#388e3c'); setCurrentOpacity(1); setCurrentStrokeWidth(1.5); }} label="Squiggly" />
-          <ToolButton icon={<Brush size={16} />} active={activeTool === 'freehand'} onClick={() => { setActiveTool('freehand'); setCurrentColor('#000000'); setCurrentOpacity(1); setCurrentStrokeWidth(2); }} label="Marker" />
-          <ToolButton icon={<Type size={16} />} active={activeTool === 'text'} onClick={() => { setActiveTool('text'); setCurrentColor('#000000'); setCurrentOpacity(1); }} label="Text" />
-          {permissions?.canRedact !== false && (
-            <ToolButton icon={<EyeOff size={16} />} active={activeTool === 'redaction'} onClick={() => { setActiveTool('redaction'); setCurrentColor('#000000'); setCurrentOpacity(1); }} label="Redact" />
+          {isAnnotToolVisible('highlight') && (
+            <ToolButton icon={<Highlighter size={16} />} active={activeTool === 'highlight'} disabled={isToolDisabled('highlight')} onClick={() => { setActiveTool('highlight'); setCurrentColor('#fbc02d'); setCurrentOpacity(0.5); setCurrentStrokeWidth(16); }} label="Text Highlight" />
+          )}
+          {isAnnotToolVisible('underline') && (
+            <ToolButton icon={<Underline size={16} />} active={activeTool === 'underline'} disabled={isToolDisabled('underline')} onClick={() => { setActiveTool('underline'); setCurrentColor('#d32f2f'); setCurrentOpacity(1); setCurrentStrokeWidth(2); }} label="Underline" />
+          )}
+          {isAnnotToolVisible('strikeout') && (
+            <ToolButton icon={<Strikethrough size={16} />} active={activeTool === 'strikeout'} disabled={isToolDisabled('strikeout')} onClick={() => { setActiveTool('strikeout'); setCurrentColor('#d32f2f'); setCurrentOpacity(1); setCurrentStrokeWidth(2); }} label="Strikeout" />
+          )}
+          {isAnnotToolVisible('squiggly') && (
+            <ToolButton icon={<SquigglyIcon size={16} />} active={activeTool === 'squiggly'} disabled={isToolDisabled('squiggly')} onClick={() => { setActiveTool('squiggly'); setCurrentColor('#388e3c'); setCurrentOpacity(1); setCurrentStrokeWidth(1.5); }} label="Squiggly" />
+          )}
+          {isAnnotToolVisible('freehand') && (
+            <ToolButton icon={<Brush size={16} />} active={activeTool === 'freehand'} disabled={isToolDisabled('freehand')} onClick={() => { setActiveTool('freehand'); setCurrentColor('#000000'); setCurrentOpacity(1); setCurrentStrokeWidth(2); }} label="Marker" />
+          )}
+          {isAnnotToolVisible('text') && (
+            <ToolButton icon={<Type size={16} />} active={activeTool === 'text'} disabled={isToolDisabled('text')} onClick={() => { setActiveTool('text'); setCurrentColor('#000000'); setCurrentOpacity(1); }} label="Text" />
+          )}
+          {permissions?.canRedact !== false && isAnnotToolVisible('redaction') && (
+            <ToolButton icon={<EyeOff size={16} />} active={activeTool === 'redaction'} disabled={isToolDisabled('redaction')} onClick={() => { setActiveTool('redaction'); setCurrentColor('#000000'); setCurrentOpacity(1); }} label="Redact" />
           )}
           
           <div style={{ width: '1px', height: '24px', backgroundColor: 'var(--border-color)', margin: '0 8px' }} />
           
 
-          <div style={{ display: 'flex', gap: '4px', borderRight: '1px solid var(--border-color)', paddingRight: '8px' }}>
-            <ToolButton icon={<MessageSquareQuote size={16} />} active={activeTool === 'callout'} onClick={() => { setActiveTool('callout'); setCurrentOpacity(1); setCurrentStrokeWidth(2); }} label="Callout" />
-          </div>
+          {isAnnotToolVisible('callout') && (
+            <div style={{ display: 'flex', gap: '4px', borderRight: '1px solid var(--border-color)', paddingRight: '8px' }}>
+              <ToolButton icon={<MessageSquareQuote size={16} />} active={activeTool === 'callout'} disabled={isToolDisabled('callout')} onClick={() => { setActiveTool('callout'); setCurrentOpacity(1); setCurrentStrokeWidth(2); }} label="Callout" />
+            </div>
+          )}
           <div style={{ display: 'flex', gap: '4px' }}>
-            <ToolButton icon={<Pen size={16} />} active={activeTool === 'freehand' && currentOpacity === 1} onClick={() => { setActiveTool('freehand'); setCurrentOpacity(1); setCurrentStrokeWidth(2); }} label="Freehand" />
-            {permissions?.canDeleteAnnotations !== false && (
-              <ToolButton icon={<Eraser size={16} />} active={activeTool === 'eraser'} onClick={() => setActiveTool('eraser')} label="Eraser" />
+            {isAnnotToolVisible('freehand') && (
+              <ToolButton icon={<Pen size={16} />} active={activeTool === 'freehand' && currentOpacity === 1} disabled={isToolDisabled('freehand')} onClick={() => { setActiveTool('freehand'); setCurrentOpacity(1); setCurrentStrokeWidth(2); }} label="Freehand" />
+            )}
+            {permissions?.canDeleteAnnotations !== false && isAnnotToolVisible('eraser') && (
+              <ToolButton icon={<Eraser size={16} />} active={activeTool === 'eraser'} disabled={isToolDisabled('eraser')} onClick={() => setActiveTool('eraser')} label="Eraser" />
             )}
           </div>
 
           <div style={{ width: '1px', height: '24px', backgroundColor: 'var(--border-color)', margin: '0 8px' }} />
 
           <div style={{ display: 'flex', gap: '4px' }}>
-            <ToolButton icon={<Minus size={16} />} active={activeTool === 'line'} onClick={() => setActiveTool('line')} label="Line" />
-            <ToolButton icon={<ArrowUpRight size={16} />} active={activeTool === 'arrow'} onClick={() => setActiveTool('arrow')} label="Arrow" />
-            <ToolButton icon={<Square size={16} />} active={activeTool === 'rectangle'} onClick={() => setActiveTool('rectangle')} label="Rectangle" />
-            <ToolButton icon={<CircleIcon size={16} />} active={activeTool === 'ellipse'} onClick={() => setActiveTool('ellipse')} label="Ellipse" />
-            <ToolButton icon={<LinkIcon size={16} />} active={activeTool === 'link'} onClick={() => setActiveTool('link')} label="Link" />
+            {isAnnotToolVisible('line') && (
+              <ToolButton icon={<Minus size={16} />} active={activeTool === 'line'} disabled={isToolDisabled('line')} onClick={() => setActiveTool('line')} label="Line" />
+            )}
+            {isAnnotToolVisible('arrow') && (
+              <ToolButton icon={<ArrowUpRight size={16} />} active={activeTool === 'arrow'} disabled={isToolDisabled('arrow')} onClick={() => setActiveTool('arrow')} label="Arrow" />
+            )}
+            {isAnnotToolVisible('rectangle') && (
+              <ToolButton icon={<Square size={16} />} active={activeTool === 'rectangle'} disabled={isToolDisabled('rectangle')} onClick={() => setActiveTool('rectangle')} label="Rectangle" />
+            )}
+            {isAnnotToolVisible('ellipse') && (
+              <ToolButton icon={<CircleIcon size={16} />} active={activeTool === 'ellipse'} disabled={isToolDisabled('ellipse')} onClick={() => setActiveTool('ellipse')} label="Ellipse" />
+            )}
+            {isAnnotToolVisible('link') && (
+              <ToolButton icon={<LinkIcon size={16} />} active={activeTool === 'link'} disabled={isToolDisabled('link')} onClick={() => setActiveTool('link')} label="Link" />
+            )}
           </div>
           
           <div style={{ flex: 1 }} />
@@ -2242,7 +2321,7 @@ export default function DocumentViewer({
       )}
 
       {/* Forms Builder Sub-toolbar */}
-      {activeTab === 'Forms' && formLayerManager && (
+      {activeTab === 'Forms' && formLayerManager && !readonlyForms && (
         <FormsToolbar
           activeTool={activeFormTool}
           setActiveTool={setActiveFormTool}
@@ -2252,11 +2331,13 @@ export default function DocumentViewer({
           setShowFlowOrder={setShowFlowOrder}
           selectedRoleFilter={selectedRoleFilter}
           setSelectedRoleFilter={setSelectedRoleFilter}
+          formTools={formTools}
+          disabledTools={disabledTools}
         />
       )}
 
-      {/* Forms View Filler Actions */}
-      {activeTab === 'View' && formLayerManager && (
+      {/* Forms View Filler Actions (suppressed in static & readonly formModes) */}
+      {activeTab === 'View' && formLayerManager && !readonlyForms && (
         <FormFillerActions
           formManager={formLayerManager}
           onDownloadFilledPdf={onDownloadFilledPdf}
@@ -2265,7 +2346,8 @@ export default function DocumentViewer({
 
       {/* Commit Redactions Confirmation Modal */}
       {isCommitModalOpen && (
-        <div style={{
+        <ViewerModalPortal>
+        <div className="tspdf-modal" style={{
           position: 'fixed',
           top: 0, left: 0, right: 0, bottom: 0,
           backgroundColor: 'rgba(0, 0, 0, 0.5)',
@@ -2276,6 +2358,7 @@ export default function DocumentViewer({
         }}>
           <div style={{
             backgroundColor: '#ffffff',
+            color: '#0f172a',
             borderRadius: '12px',
             padding: '24px',
             width: '460px',
@@ -2355,6 +2438,7 @@ export default function DocumentViewer({
             </div>
           </div>
         </div>
+        </ViewerModalPortal>
       )}
 
 
@@ -2469,12 +2553,12 @@ export default function DocumentViewer({
                 const rTop = isContinuous ? (rowLayout.tops[rIndex] ?? 0) : 0;
                 
                 // Virtualization filtering (only for continuous)
-                if (isContinuous && containerRef.current) {
+                if (isContinuous && scrollPos.top >= 0) {
                   // Scale-aware virtualization buffer: at high zoom levels each page is enormous,
                   // so a smaller row buffer prevents mounting excessive gigantic canvas elements in DOM.
                   const bufferBefore = scale >= 4 ? 1 : scale >= 2 ? 2 : 4;
                   const bufferAfter = scale >= 4 ? 1 : scale >= 2 ? 2 : 5;
-                  if (rIndex < visibleRowRef.current - bufferBefore || rIndex > visibleRowRef.current + bufferAfter) {
+                  if (rIndex < visibleRow - bufferBefore || rIndex > visibleRow + bufferAfter) {
                     return null;
                   }
                 }
@@ -2531,8 +2615,8 @@ export default function DocumentViewer({
 
                 return row.map((p, pIdx) => {
                   let pLeft: number | undefined = undefined;
-                  const cW = containerDimensions.width || containerRef.current?.clientWidth || 0;
-                  const cH = containerDimensions.height || containerRef.current?.clientHeight || 0;
+                  const cW = containerDimensions.width || 0;
+                  const cH = containerDimensions.height || 0;
                   const pageDim = dimsFor(p);
                   const firstWidth = dimsFor(row[0]).width * scale;
                   const thisWidth = pageDim.width * scale;
@@ -2594,6 +2678,8 @@ export default function DocumentViewer({
                         activeFormTool={activeFormTool}
                         setActiveFormTool={setActiveFormTool}
                         canFillForms={permissions?.canFillForms !== false}
+                        readonlyForms={readonlyForms}
+                        renderPdfFormFields={renderPdfFormFields}
                         showFlowOrder={showFlowOrder}
                         selectedRoleFilter={selectedRoleFilter}
                         highlightedRoleId={highlightedRoleId}
@@ -2806,40 +2892,50 @@ export default function DocumentViewer({
 
             {/* Pagination Floating Overlay (positioned within the viewer, not the window) */}
             {pdfDoc && (
-              <div style={{
-                position: 'absolute',
-                bottom: '24px',
-                left: '50%',
-                transform: 'translateX(-50%)',
-                backgroundColor: 'rgba(0, 0, 0, 0.75)',
-                color: 'white',
-                padding: '8px 16px',
-                borderRadius: '24px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '16px',
-                zIndex: 100,
-                boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
-                backdropFilter: 'blur(4px)'
-              }}>
-                <button 
-                  onClick={() => scrollToPage(Math.max(1, pageNum - 1))}
-                  disabled={pageNum <= 1}
-                  style={{ background: 'none', border: 'none', color: pageNum <= 1 ? 'rgba(255,255,255,0.3)' : 'white', cursor: pageNum <= 1 ? 'default' : 'pointer', display: 'flex', padding: 0 }}
-                >
-                  <ChevronLeft size={20} />
-                </button>
-                <span style={{ fontSize: '13px', fontWeight: 500, minWidth: '80px', textAlign: 'center' }}>
-                  Page {pageNum} / {pdfDoc.numPages}
-                </span>
-                <button 
-                  onClick={() => scrollToPage(Math.min(pdfDoc.numPages, pageNum + 1))}
-                  disabled={pageNum >= pdfDoc.numPages}
-                  style={{ background: 'none', border: 'none', color: pageNum >= pdfDoc.numPages ? 'rgba(255,255,255,0.3)' : 'white', cursor: pageNum >= pdfDoc.numPages ? 'default' : 'pointer', display: 'flex', padding: 0 }}
-                >
-                  <ChevronRight size={20} />
-                </button>
-              </div>
+              components?.PageBar ? (
+                <components.PageBar
+                  pageNum={pageNum}
+                  numPages={pdfDoc.numPages}
+                  onPrevPage={() => scrollToPage(Math.max(1, pageNum - 1))}
+                  onNextPage={() => scrollToPage(Math.min(pdfDoc.numPages, pageNum + 1))}
+                  onGoToPage={(targetPage) => scrollToPage(targetPage)}
+                />
+              ) : (
+                <div className="tspdf-page-bar" style={{
+                  position: 'absolute',
+                  bottom: '24px',
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  backgroundColor: 'rgba(0, 0, 0, 0.75)',
+                  color: 'white',
+                  padding: '8px 16px',
+                  borderRadius: '24px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '16px',
+                  zIndex: 100,
+                  boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
+                  backdropFilter: 'blur(4px)'
+                }}>
+                  <button 
+                    onClick={() => scrollToPage(Math.max(1, pageNum - 1))}
+                    disabled={pageNum <= 1}
+                    style={{ background: 'none', border: 'none', color: pageNum <= 1 ? 'rgba(255,255,255,0.3)' : 'white', cursor: pageNum <= 1 ? 'default' : 'pointer', display: 'flex', padding: 0 }}
+                  >
+                    <ChevronLeft size={20} />
+                  </button>
+                  <span style={{ fontSize: '13px', fontWeight: 500, minWidth: '80px', textAlign: 'center' }}>
+                    {labels.pageLabel} {pageNum} / {pdfDoc.numPages}
+                  </span>
+                  <button 
+                    onClick={() => scrollToPage(Math.min(pdfDoc.numPages, pageNum + 1))}
+                    disabled={pageNum >= pdfDoc.numPages}
+                    style={{ background: 'none', border: 'none', color: pageNum >= pdfDoc.numPages ? 'rgba(255,255,255,0.3)' : 'white', cursor: pageNum >= pdfDoc.numPages ? 'default' : 'pointer', display: 'flex', padding: 0 }}
+                  >
+                    <ChevronRight size={20} />
+                  </button>
+                </div>
+              )
             )}
             
             {/* Annotation Context Menu */}
@@ -2887,7 +2983,7 @@ export default function DocumentViewer({
             )}
 
             {/* Signature Sticky / Index Flags attached to the side of the viewer */}
-            {formLayerManager && (
+            {formLayerManager && !readonlyForms && (
               <SignatureIndexFlags
                 formManager={formLayerManager}
                 activeTab={activeTab}

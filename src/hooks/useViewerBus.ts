@@ -20,6 +20,8 @@ export function useViewerBus(): ViewerBus {
 export function useBusEvent<T = unknown>(type: string, listener: BusListener<T>): void {
   const bus = useViewerBus();
   const ref = useRef(listener);
-  ref.current = listener;
+  useEffect(() => {
+    ref.current = listener;
+  }, [listener]);
   useEffect(() => bus.on<T>(type, (detail) => ref.current(detail)), [bus, type]);
 }

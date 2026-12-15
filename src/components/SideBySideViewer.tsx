@@ -331,8 +331,8 @@ export default function SideBySideViewer({
 
   // 90% window fit calculation for each respective panel:
   // Scales the document to occupy 90% of the available width and height of its panel
-  const panelW_A = panelDimA.width || (wrapperRef.current?.clientWidth ? wrapperRef.current.clientWidth * (splitPercent / 100) : 600);
-  const panelH_A = panelDimA.height || (wrapperRef.current?.clientHeight || 800);
+  const panelW_A = panelDimA.width || 600;
+  const panelH_A = panelDimA.height || 800;
   const availableWidthA = panelW_A * 0.90;
   const availableHeightA = Math.max(100, panelH_A - 50) * 0.90;
   const fitScaleA = Math.min(
@@ -340,8 +340,8 @@ export default function SideBySideViewer({
     availableHeightA / (dimsA.height || 800)
   );
 
-  const panelW_B = panelDimB.width || (wrapperRef.current?.clientWidth ? wrapperRef.current.clientWidth * ((100 - splitPercent) / 100) : 600);
-  const panelH_B = panelDimB.height || (wrapperRef.current?.clientHeight || 800);
+  const panelW_B = panelDimB.width || 600;
+  const panelH_B = panelDimB.height || 800;
   const availableWidthB = panelW_B * 0.90;
   const availableHeightB = Math.max(100, panelH_B - 50) * 0.90;
   const fitScaleB = Math.min(

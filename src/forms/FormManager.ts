@@ -16,10 +16,13 @@ import type {
   FormFieldAddedEvent,
   FormFieldRemovedEvent,
   FormFieldUpdatedEvent,
+  LockedFieldClickedEvent,
 } from './types';
 import type { ViewerUser } from '../core/types';
 import { generateSecureId } from '../annotations/ids';
 import { LIB_VERSION } from '../version';
+import { normalizeCheckboxValue } from './valueUtils';
+import { normalizeDateTimeValue } from './dateUtils';
 
 export const DEFAULT_FORM_OPTIONS: FormFeatureOptions = {
   canCreateForms: true,
@@ -78,8 +81,11 @@ export class FormManager {
   private fieldAddedListeners = new Set<(event: FormFieldAddedEvent) => void>();
   private fieldRemovedListeners = new Set<(event: FormFieldRemovedEvent) => void>();
   private fieldUpdatedListeners = new Set<(event: FormFieldUpdatedEvent) => void>();
+  private lockedFieldClickedListeners = new Set<(event: LockedFieldClickedEvent) => void>();
   private adoptedSignature: FormSignatureValue | null = null;
   private readOnly = false;
+  private fieldsReady = true;
+  private readyResolvers: Array<() => void> = [];
 
   constructor(
     initialFields: FormField[] = [],
@@ -140,6 +146,41 @@ export class FormManager {
   onFieldUpdated(listener: (event: FormFieldUpdatedEvent) => void): () => void {
     this.fieldUpdatedListeners.add(listener);
     return () => this.fieldUpdatedListeners.delete(listener);
+  }
+
+  onLockedFieldClicked(listener: (event: LockedFieldClickedEvent) => void): () => void {
+    this.lockedFieldClickedListeners.add(listener);
+    return () => this.lockedFieldClickedListeners.delete(listener);
+  }
+
+  emitLockedFieldClicked(event: LockedFieldClickedEvent): void {
+    for (const listener of this.lockedFieldClickedListeners) {
+      try {
+        listener(event);
+      } catch (err) {
+        console.error('Error in FormManager lockedFieldClicked listener:', err);
+      }
+    }
+  }
+
+  /** Resolves once the active document's form fields and values have finished initializing. */
+  whenReady(): Promise<void> {
+    if (this.fieldsReady) return Promise.resolve();
+    return new Promise((resolve) => {
+      this.readyResolvers.push(resolve);
+    });
+  }
+
+  /** @internal */
+  _beginFieldLoad(): void {
+    this.fieldsReady = false;
+  }
+
+  /** @internal */
+  _markFieldsReady(): void {
+    this.fieldsReady = true;
+    const resolvers = this.readyResolvers.splice(0, this.readyResolvers.length);
+    for (const r of resolvers) r();
   }
 
   private notifyFieldValueChanged(event: FormFieldValueChangedEvent): void {
@@ -297,11 +338,69 @@ export class FormManager {
     // Sync default values
     for (const field of this.fields) {
       if (this.values[field.name] === undefined && field.defaultValue !== undefined) {
-        this.values[field.name] = field.defaultValue;
+        this.values[field.name] = this.normalizeFieldValue(field, field.defaultValue).value;
       }
     }
     this.notifyFieldsChange('set');
     this.notifyDataChange();
+  }
+
+  /** Merges incoming fields by `name` (keeping existing fields intact) without dropping concurrent `addField` edits. */
+  mergeFields(incoming: FormField[], recordHistory = false): void {
+    if (incoming.length === 0) return;
+    if (recordHistory) {
+      this.pushHistory();
+    }
+    const existingNames = new Set(this.fields.map((f) => f.name));
+    const additions: FormField[] = [];
+    for (const f of incoming) {
+      if (!existingNames.has(f.name)) {
+        existingNames.add(f.name);
+        additions.push(f);
+        if (this.values[f.name] === undefined && f.defaultValue !== undefined) {
+          this.values[f.name] = this.normalizeFieldValue(f, f.defaultValue).value;
+        }
+      }
+    }
+    if (additions.length > 0) {
+      this.fields = [...this.fields, ...additions];
+      this.notifyFieldsChange('set');
+      this.notifyDataChange();
+    }
+  }
+
+  /** Resets fields and values cleanly when switching to a different document. */
+  clearForDocumentSwitch(nextFields: FormField[] = [], nextValues: FormDataRecord = {}): void {
+    this.past = [];
+    this.future = [];
+    this.activeFieldId = null;
+    this.fields = [...nextFields];
+    this.values = {};
+    for (const field of this.fields) {
+      if (field.defaultValue !== undefined) {
+        const norm = this.normalizeFieldValue(field, field.defaultValue);
+        if (norm.valid) this.values[field.name] = norm.value;
+      }
+    }
+    for (const [k, v] of Object.entries(nextValues)) {
+      const f = this.getFieldByName(k);
+      const norm = this.normalizeFieldValue(f, v);
+      if (norm.valid) this.values[k] = norm.value;
+    }
+    this.notifyFieldsChange('set');
+    this.notifyDataChange();
+  }
+
+  /** Generates a non-colliding field name based on existing fields. */
+  getNextUniqueFieldName(baseName: string): string {
+    const base = (baseName || 'field').trim().replace(/\s+/g, '_');
+    const used = new Set(this.fields.map((f) => f.name.toLowerCase()));
+    if (!used.has(base.toLowerCase())) return base;
+    let counter = 1;
+    while (used.has(`${base}_${counter}`.toLowerCase())) {
+      counter++;
+    }
+    return `${base}_${counter}`;
   }
 
   addField(field: FormField): void {
@@ -408,6 +507,28 @@ export class FormManager {
     return true;
   }
 
+  private normalizeFieldValue(field: FormField | undefined, value: any): { valid: boolean; value: any } {
+    if (!field) return { valid: true, value };
+    if (field.type === 'checkbox') {
+      return { valid: true, value: normalizeCheckboxValue(value) };
+    }
+    if (field.type === 'datetime') {
+      if (value === undefined || value === null || value === '') {
+        return { valid: true, value: '' };
+      }
+      const normalized = normalizeDateTimeValue(
+        value,
+        field.dateFormat || 'datetime',
+        field.dateDisplayFormat || this.options.dateDisplayFormat
+      );
+      if (normalized === null) {
+        return { valid: false, value };
+      }
+      return { valid: true, value: normalized };
+    }
+    return { valid: true, value };
+  }
+
   setValue(
     name: string,
     value: any,
@@ -433,23 +554,30 @@ export class FormManager {
       }
     }
 
+    const norm = this.normalizeFieldValue(field, value);
+    if (!norm.valid) {
+      console.warn(`[teamsync-pdf-viewer] Invalid date/time value "${String(value)}" rejected for field "${name}".`);
+      return false;
+    }
+    const finalValue = norm.value;
+
     const oldValue = this.values[name];
     this.values = {
       ...this.values,
-      [name]: value,
+      [name]: finalValue,
     };
 
     const source = options?.source || 'code';
-    this.notifyFieldValueChanged({ fieldName: name, oldValue, newValue: value, source });
+    this.notifyFieldValueChanged({ fieldName: name, oldValue, newValue: finalValue, source });
 
     if (field && (field.type === 'signature' || field.type === 'digital_signature')) {
-      if (value && (typeof value === 'object' || (typeof value === 'string' && value.startsWith('data:')))) {
-        const sigObj: FormSignatureValue = typeof value === 'object' ? value : { type: 'electronic', dataUrl: value };
+      if (finalValue && (typeof finalValue === 'object' || (typeof finalValue === 'string' && finalValue.startsWith('data:')))) {
+        const sigObj: FormSignatureValue = typeof finalValue === 'object' ? finalValue : { type: 'electronic', dataUrl: finalValue };
         this.notifySignatureApplied({ fieldName: name, signature: sigObj, signerName: sigObj.signerName });
         if (sigObj.dataUrl) {
           this.adoptedSignature = { ...sigObj };
         }
-      } else if (!value && oldValue) {
+      } else if (!finalValue && oldValue) {
         this.notifySignatureCleared({ fieldName: name });
       }
     }
@@ -463,8 +591,18 @@ export class FormManager {
     const oldValues = { ...this.values };
 
     if (options?.force) {
-      this.values = { ...newValues };
+      const normalizedEntries: FormDataRecord = {};
       for (const [k, v] of Object.entries(newValues)) {
+        const field = this.getFieldByName(k);
+        const norm = this.normalizeFieldValue(field, v);
+        if (!norm.valid) {
+          console.warn(`[teamsync-pdf-viewer] Invalid date/time value "${String(v)}" skipped for field "${k}".`);
+          continue;
+        }
+        normalizedEntries[k] = norm.value;
+      }
+      this.values = normalizedEntries;
+      for (const [k, v] of Object.entries(normalizedEntries)) {
         if (oldValues[k] !== v) {
           this.notifyFieldValueChanged({ fieldName: k, oldValue: oldValues[k], newValue: v, source });
         }
@@ -478,10 +616,16 @@ export class FormManager {
 
     for (const [k, v] of Object.entries(newValues)) {
       if (this.canEditField(k)) {
-        if (updatedValues[k] !== v) {
-          updatedValues[k] = v;
+        const field = this.getFieldByName(k);
+        const norm = this.normalizeFieldValue(field, v);
+        if (!norm.valid) {
+          console.warn(`[teamsync-pdf-viewer] Invalid date/time value "${String(v)}" skipped for field "${k}".`);
+          continue;
+        }
+        if (updatedValues[k] !== norm.value) {
+          updatedValues[k] = norm.value;
           changed = true;
-          this.notifyFieldValueChanged({ fieldName: k, oldValue: oldValues[k], newValue: v, source });
+          this.notifyFieldValueChanged({ fieldName: k, oldValue: oldValues[k], newValue: norm.value, source });
         }
       } else {
         console.warn(`[teamsync-pdf-viewer] Skipped locked field "${k}" in setValues(). Pass { force: true } if authorized.`);

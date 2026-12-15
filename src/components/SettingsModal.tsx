@@ -5,6 +5,7 @@ import React, { useState, useMemo } from 'react';
 import { X, Edit2, Search, RotateCcw, Check } from 'lucide-react';
 import { useShortcuts, parseCommandString } from '../hooks/useShortcuts';
 import type { ActionType, Shortcut } from '../hooks/useShortcuts';
+import { ViewerModalPortal } from './ViewerModalPortal';
 
 interface SettingsModalProps {
   onClose: () => void;
@@ -118,8 +119,9 @@ export default function SettingsModal({ onClose, watermarkText, setWatermarkText
   }, [query, watermarkText]);
 
   return (
-    <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <div style={{ backgroundColor: '#fff', borderRadius: '8px', width: '800px', height: '620px', maxWidth: '92vw', maxHeight: '92vh', display: 'flex', flexDirection: 'column', boxShadow: '0 10px 25px rgba(0,0,0,0.2)', overflow: 'hidden' }}>
+    <ViewerModalPortal>
+      <div className="tspdf-modal" style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ backgroundColor: '#fff', color: '#0f172a', borderRadius: '8px', width: '800px', height: '620px', maxWidth: '92vw', maxHeight: '92vh', display: 'flex', flexDirection: 'column', boxShadow: '0 10px 25px rgba(0,0,0,0.2)', overflow: 'hidden' }}>
         
         {/* Header */}
         <div style={{ padding: '16px 24px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#fff' }}>
@@ -390,5 +392,6 @@ export default function SettingsModal({ onClose, watermarkText, setWatermarkText
 
       </div>
     </div>
+    </ViewerModalPortal>
   );
 }

@@ -21,13 +21,14 @@ import { WebViewerInstance, type LoadDocumentOptions } from '../core/ViewerInsta
 import { AnnotationManager } from '../annotations/AnnotationManager';
 import { generateSecureId } from '../annotations/ids';
 import { FormManager } from '../forms/FormManager';
-import type { FormField, FormDataRecord } from '../forms/types';
+import type { FormField, FormDataRecord, FormFieldValueChangedEvent, FormSignatureAppliedEvent, FormSignatureClearedEvent, LockedFieldClickedEvent } from '../forms/types';
 import { extractAcroFormFields } from '../forms/acroFormIngestion';
 import { printPdfBytes } from '../core/print';
 import { useShortcuts, matchShortcut } from '../hooks/useShortcuts';
-import type { WebViewerOptions, SDKPermissions, Redaction, TransientHighlight, LinkClickEvent, LoadProgressInfo } from '../core/types';
+import type { WebViewerOptions, SDKPermissions, Redaction, TransientHighlight, LinkClickEvent, LoadProgressInfo, ViewerTabName, ViewerColorScheme } from '../core/types';
+import { ViewerCustomizationContext, buildThemeStyleVars, resolveEffectiveColorScheme, resolveLabels } from '../core/customization';
 import type { Annotation } from '../annotations/types';
-import { calculateNextZoomIn, calculateNextZoomOut, clampScale, MIN_SCALE, MAX_SCALE } from '../utils/zoomUtils';
+import { calculateNextZoomIn, calculateNextZoomOut, clampScale } from '../utils/zoomUtils';
 import {
   getOfficeDocumentInfo,
   convertOfficeDocument,
@@ -110,12 +111,24 @@ export interface TeamSyncViewerProps extends Omit<WebViewerOptions, 'path'> {
   onOfficeConversionError?: (info: { fileType: OfficeFileType; error: Error; url?: string }) => void;
   /** Initial active UI mode tab: 'View' | 'Annotate' | 'Forms' (default 'View') (F15). */
   initialTab?: string;
+  /** Optional controlled active tab ('View' | 'Annotate' | 'Forms'). */
+  activeTab?: string;
   /** Initial form fields definition (F19). */
   initialFormFields?: FormField[];
   /** Initial form data values (F19). */
   initialFormData?: FormDataRecord;
   /** Fires when active UI tab changes (F15). */
   onTabChanged?: (info: { tab: string }) => void;
+  /** Fires once per document after form field ingestion/resolution and initial values settle (even when count is 0). */
+  onFormFieldsReady?: (info: { source: 'pdf' | 'host'; count: number }) => void;
+  /** Fires whenever a form field value changes (`source` is `'user'` or `'code'`). */
+  onFieldValueChanged?: (event: FormFieldValueChangedEvent) => void;
+  /** Fires when a user clicks or focuses a locked/read-only form field. */
+  onLockedFieldClick?: (event: LockedFieldClickedEvent) => void;
+  /** Fires when a signature is applied to a form field. */
+  onSignatureApplied?: (event: FormSignatureAppliedEvent) => void;
+  /** Fires when a signature is cleared from a form field. */
+  onSignatureCleared?: (event: FormSignatureClearedEvent) => void;
   className?: string;
   style?: React.CSSProperties;
 }
@@ -128,11 +141,11 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
     plugins, redactions, regexRedactions,
     enableAnnotations, enableSign = false, watermark, permissions, enableRedactions,
     canAddAnnotations, canEditAnnotations, canDeleteAnnotations, readOnly = false,
-    assets, worker, onLoadProgress, withCredentials = false, httpHeaders, customHeaders, rangeChunkSize, disableStream, disableAutoFetch, disableRange, toolbar = true, sidebars = true, leftPanelOpen = true,
+    assets, worker, onLoadProgress: _onLoadProgress, withCredentials = false, httpHeaders, customHeaders, rangeChunkSize, disableStream, disableAutoFetch, disableRange, toolbar = true, sidebars = true, leftPanelOpen = true,
     className, style, hideAnnotationsUntilPageRendered = true,
     enableTextSelection = true, defaultTool = 'select', showSelectionTooltip = true,
     id, targetViewer, resolveLinkUrl, onLinkClick,
-    officeConverter, onOfficeConverting, onOfficeConverted, onOfficeConversionError,
+    officeConverter, onOfficeConverting: _onOfficeConverting, onOfficeConverted: _onOfficeConverted, onOfficeConversionError: _onOfficeConversionError,
     currentUser,
     formManager: propFormManager,
     formOptions,
@@ -141,13 +154,53 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
     formFields,
     formData,
     initialTab,
+    activeTab: controlledActiveTab,
     initialFormFields,
     initialFormData,
-    onTabChanged,
+    onTabChanged: _onTabChanged,
     formMode,
+    ingestPdfFields: _ingestPdfFields = 'auto',
+    renderPdfFormFields,
+    tabs: propTabs,
+    annotationTools: propAnnotationTools,
+    formTools: propFormTools,
+    headerButtons,
+    theme,
+    colorScheme: propColorScheme,
+    locale,
+    labels: propLabels,
+    components: componentSlots,
+    exportFonts: _exportFonts,
   } = props;
-  // 'static': the page as the PDF draws it, no form layer (see WebViewerOptions.formMode).
+  // 'static': the page as the PDF draws it, no form layer; 'readonly': renders host fields & values read-only without filler bar.
   const staticForms = formMode === 'static';
+  const readonlyForms = formMode === 'readonly';
+
+  const [runtimeColorScheme, setRuntimeColorScheme] = useState<ViewerColorScheme | undefined>(propColorScheme);
+  useEffect(() => {
+    setRuntimeColorScheme(propColorScheme);
+  }, [propColorScheme]);
+
+  const effectiveColorScheme = resolveEffectiveColorScheme(runtimeColorScheme ?? propColorScheme);
+  const customizationValue = useMemo(
+    () => ({
+      theme,
+      colorScheme: effectiveColorScheme,
+      themeVars: buildThemeStyleVars(theme, runtimeColorScheme ?? propColorScheme),
+      labels: resolveLabels(locale, propLabels),
+      locale,
+      components: componentSlots,
+      portalModals: true,
+    }),
+    [theme, effectiveColorScheme, runtimeColorScheme, propColorScheme, locale, propLabels, componentSlots]
+  );
+
+  const [runtimeVisibleTabs, setRuntimeVisibleTabs] = useState<ViewerTabName[] | undefined>(propTabs);
+  useEffect(() => {
+    setRuntimeVisibleTabs(propTabs);
+  }, [propTabs]);
+
+  const [disabledToolsSet, setDisabledToolsSet] = useState<Set<string>>(() => new Set());
 
   // Latest props for callbacks/bindings that must not re-subscribe on every render.
   const latest = useRef(props);
@@ -167,13 +220,45 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
   const instance = instanceRef.current;
   useImperativeHandle(ref, () => instance, [instance]);
 
+  // Reset document-scoped state when switching documents or explicitly calling loadDocument().
+  const requestedUrl = fileUrl ?? initialDoc;
+  const [docUrl, setDocUrl] = useState<string | undefined>(requestedUrl);
+  const [dynamicDocOptions, setDynamicDocOptions] = useState<LoadDocumentOptions | undefined>(undefined);
+  const [loadNonce, setLoadNonce] = useState(0);
+  // The URL last asked for (docUrl catches up one render later; the formMode effect needs to know at once).
+  const requestedDocUrlRef = useRef(requestedUrl);
+  useEffect(() => {
+    requestedDocUrlRef.current = requestedUrl;
+    setDocUrl(requestedUrl);
+    setDynamicDocOptions(undefined);
+  }, [requestedUrl]);
+  const loadDocument = useCallback((url: string, options?: LoadDocumentOptions) => {
+    requestedDocUrlRef.current = url;
+    setDocUrl(url);
+    setDynamicDocOptions(options);
+    setLoadNonce((n) => n + 1);
+  }, []);
+
   // Connect annotation manager and form manager for XFDF form field ingestion (F13)
   useEffect(() => {
     annotationManager.setFormManager(formManager);
   }, [annotationManager, formManager]);
 
-  // Sync formFields when passed as prop (F19: deep equality check & no undo history for prop sync)
+  // Sync formFields / formData refs before the document-switch effect resets them on docUrl change
   const prevFieldsJsonRef = useRef<string>('');
+  const prevDataJsonRef = useRef<string>('');
+  const prevDocIdentityRef = useRef<{ url?: string; nonce: number }>({ url: docUrl, nonce: loadNonce });
+  useEffect(() => {
+    const prev = prevDocIdentityRef.current;
+    if (prev.url === docUrl && prev.nonce === loadNonce) return;
+    prevDocIdentityRef.current = { url: docUrl, nonce: loadNonce };
+    formManager._beginFieldLoad();
+    formManager.clearForDocumentSwitch([], {});
+    prevFieldsJsonRef.current = '';
+    prevDataJsonRef.current = '';
+  }, [formManager, docUrl, loadNonce]);
+
+  // Sync formFields when passed as prop (F19: deep equality check & no undo history for prop sync)
   useEffect(() => {
     if (formFields) {
       const json = JSON.stringify(formFields);
@@ -185,7 +270,6 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
   }, [formManager, formFields]);
 
   // Sync formData when passed as prop (F19: deep equality check)
-  const prevDataJsonRef = useRef<string>('');
   useEffect(() => {
     if (formData) {
       const json = JSON.stringify(formData);
@@ -198,16 +282,29 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
 
   // Relay granular form events to the viewer event bus (F18)
   useEffect(() => {
-    const u1 = formManager.onFieldValueChanged((e) => bus.emit('fieldValueChanged', e));
-    const u2 = formManager.onSignatureApplied((e) => bus.emit('signatureApplied', e));
-    const u3 = formManager.onSignatureCleared((e) => bus.emit('signatureCleared', e));
+    const u1 = formManager.onFieldValueChanged((e) => {
+      bus.emit('fieldValueChanged', e);
+      latest.current.onFieldValueChanged?.(e);
+    });
+    const u2 = formManager.onSignatureApplied((e) => {
+      bus.emit('signatureApplied', e);
+      latest.current.onSignatureApplied?.(e);
+    });
+    const u3 = formManager.onSignatureCleared((e) => {
+      bus.emit('signatureCleared', e);
+      latest.current.onSignatureCleared?.(e);
+    });
     const u4 = formManager.onFieldAdded((e) => bus.emit('fieldAdded', e));
     const u5 = formManager.onFieldRemoved((e) => bus.emit('fieldRemoved', e));
     const u6 = formManager.onFieldUpdated((e) => bus.emit('fieldUpdated', e));
     const u7 = formManager.onDataChange((data) => bus.emit('formDataChanged', { data }));
     const u8 = formManager.onFieldsChange((evt) => bus.emit('formFieldsChanged', { fields: evt.fields }));
+    const u9 = formManager.onLockedFieldClicked((e) => {
+      bus.emit('lockedFieldClicked', e);
+      latest.current.onLockedFieldClick?.(e);
+    });
     return () => {
-      u1(); u2(); u3(); u4(); u5(); u6(); u7(); u8();
+      u1(); u2(); u3(); u4(); u5(); u6(); u7(); u8(); u9();
     };
   }, [formManager, bus]);
 
@@ -264,25 +361,6 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
       instance.setTargetViewer(targetViewer);
     }
   }, [instance, targetViewer]);
-
-  // ---- document ------------------------------------------------------------------------------
-  const requestedUrl = fileUrl ?? initialDoc;
-  const [docUrl, setDocUrl] = useState<string | undefined>(requestedUrl);
-  const [dynamicDocOptions, setDynamicDocOptions] = useState<LoadDocumentOptions | undefined>(undefined);
-  const [loadNonce, setLoadNonce] = useState(0);
-  // The URL last asked for (docUrl catches up one render later; the formMode effect needs to know at once).
-  const requestedDocUrlRef = useRef(requestedUrl);
-  useEffect(() => {
-    requestedDocUrlRef.current = requestedUrl;
-    setDocUrl(requestedUrl);
-    setDynamicDocOptions(undefined);
-  }, [requestedUrl]);
-  const loadDocument = useCallback((url: string, options?: LoadDocumentOptions) => {
-    requestedDocUrlRef.current = url;
-    setDocUrl(url);
-    setDynamicDocOptions(options);
-    setLoadNonce((n) => n + 1);
-  }, []);
 
   // ---- Office document conversion handling ---------------------------------------------------
   const officeInfo = useMemo(() => getOfficeDocumentInfo(docUrl), [docUrl]);
@@ -385,7 +463,8 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
   }, [docUrl, loadNonce, officeInfo, officeConverter, bus]);
 
   // ---- UI state (formerly the demo App shell) --------------------------------------------------
-  const [activeTab, setActiveTab] = useState(initialTab || 'View');
+  const [internalActiveTab, setInternalActiveTab] = useState(controlledActiveTab || initialTab || 'View');
+  const activeTab = controlledActiveTab ?? internalActiveTab;
   const [highlightedRoleId, setHighlightedRoleId] = useState<string | null>(null);
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(sidebars && leftPanelOpen);
   const [rightSidebarOpen, setRightSidebarOpen] = useState(false);
@@ -398,14 +477,19 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
   const [rotation, setRotation] = useState(0);
   // Empty by default: hosts opt into watermarks via the `watermark` prop.
   const [watermarkText, setWatermarkText] = useState('');
+  const appliedInitialTabRef = useRef<string | undefined>(undefined);
 
   const handleSetActiveTab = useCallback(
-    (tab: string) => {
-      setActiveTab((prev) => {
-        if (prev === tab) return prev;
+    (tab: string, options?: { fromUser?: boolean }) => {
+      if (options?.fromUser && latest.current.initialTab) {
+        appliedInitialTabRef.current = latest.current.initialTab;
+      }
+      setInternalActiveTab((prev) => {
+        const current = latest.current.activeTab ?? prev;
+        if (current === tab) return prev;
         bus.emit('tabChanged', { tab });
         latest.current.onTabChanged?.({ tab });
-        return tab;
+        return latest.current.activeTab !== undefined ? prev : tab;
       });
     },
     [bus]
@@ -427,21 +511,26 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
       canEditAnnotations: permissions?.canEditAnnotations ?? canEditAnnotations ?? enableAnnotations !== false,
       canDeleteAnnotations: permissions?.canDeleteAnnotations ?? canDeleteAnnotations ?? enableAnnotations !== false,
       canRedact: permissions?.canRedact ?? enableRedactions ?? true,
-      // Static forms: no Forms tab and nothing to fill, whatever the host's permissions say.
-      canCreateForms: staticForms ? false : permissions?.canCreateForms ?? true,
-      canFillForms: staticForms ? false : permissions?.canFillForms ?? true,
+      // Static & readonly forms: no Forms designer tab and no interactive filling.
+      canCreateForms: staticForms || readonlyForms ? false : permissions?.canCreateForms ?? true,
+      canFillForms: staticForms || readonlyForms ? false : permissions?.canFillForms ?? true,
     };
-  }, [readOnly, permissions, canAddAnnotations, canEditAnnotations, canDeleteAnnotations, enableAnnotations, enableRedactions, staticForms]);
+  }, [readOnly, permissions, canAddAnnotations, canEditAnnotations, canDeleteAnnotations, enableAnnotations, enableRedactions, staticForms, readonlyForms]);
 
-  // The host's initialTab, when that tab is allowed. A tab that is not (Forms in static form mode or without
-  // canCreateForms, Annotate without canAddAnnotations) is left alone: the fallback effect below sends it back to View,
-  // and forcing it again would flip the tab forever.
+  // Apply initialTab once (and again only when the `initialTab` prop itself changes),
+  // never fighting explicit user tab switches (#27).
   useEffect(() => {
-    if (!initialTab || initialTab === activeTab) return;
+    if (controlledActiveTab !== undefined) return;
+    if (!initialTab) {
+      appliedInitialTabRef.current = undefined;
+      return;
+    }
+    if (appliedInitialTabRef.current === initialTab) return;
     if (initialTab === 'Forms' && effectivePermissions.canCreateForms === false) return;
     if (initialTab === 'Annotate' && effectivePermissions.canAddAnnotations === false) return;
+    appliedInitialTabRef.current = initialTab;
     handleSetActiveTab(initialTab);
-  }, [initialTab, activeTab, handleSetActiveTab, effectivePermissions.canCreateForms, effectivePermissions.canAddAnnotations]);
+  }, [initialTab, controlledActiveTab, effectivePermissions.canCreateForms, effectivePermissions.canAddAnnotations, handleSetActiveTab]);
   const annotationsEnabled = !readOnly && enableAnnotations !== false;
 
   useEffect(() => {
@@ -523,17 +612,16 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
         setTransientHighlights,
         getActiveTab: () => activeTabRef.current,
         getFormMode: () => latest.current.formMode,
+        getExportFonts: () => latest.current.exportFonts ?? [],
+        getDateDisplayFormat: () => latest.current.formOptions?.dateDisplayFormat,
       },
       rootRef.current
     );
     return () => instance._unbind();
   }, [instance, annotationManager, loadDocument, bus, setTransientHighlights]);
 
-  // onReady + autoFocus, exactly once.
-  const readyRef = useRef(false);
+  // Fire onReady once per active mount (supports React 18/19 StrictMode remounts).
   useEffect(() => {
-    if (readyRef.current) return;
-    readyRef.current = true;
     if (latest.current.autoFocus) rootRef.current?.focus({ preventScroll: true });
     latest.current.onReady?.(instance);
   }, [instance]);
@@ -649,9 +737,41 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
       bus.on<{ roleId?: string | null }>('action-highlight-role-fields', (d) => {
         setHighlightedRoleId(d?.roleId ?? null);
       }),
+      bus.on<{ tabs?: ViewerTabName[] }>('action-set-visible-tabs', (d) => {
+        setRuntimeVisibleTabs(d?.tabs);
+      }),
+      bus.on<{ tools?: string[] }>('action-disable-tools', (d) => {
+        if (!Array.isArray(d?.tools)) return;
+        setDisabledToolsSet((prev) => {
+          const next = new Set(prev);
+          for (const t of d.tools!) next.add(t);
+          return next;
+        });
+      }),
+      bus.on<{ tools?: string[] }>('action-enable-tools', (d) => {
+        if (!Array.isArray(d?.tools)) return;
+        setDisabledToolsSet((prev) => {
+          const next = new Set(prev);
+          for (const t of d.tools!) next.delete(t);
+          return next;
+        });
+      }),
+      bus.on<{ colorScheme?: ViewerColorScheme }>('action-set-color-scheme', (d) => {
+        if (d?.colorScheme) setRuntimeColorScheme(d.colorScheme);
+      }),
     ];
     return () => offs.forEach((off) => off());
   }, [bus, instance, setTransientHighlights, handleSetActiveTab, effectivePermissions]);
+
+  const emitFormFieldsReady = useCallback(
+    (source: 'pdf' | 'host', count: number) => {
+      const payload = { source, count };
+      formManager._markFieldsReady();
+      bus.emit('formFieldsReady', payload);
+      latest.current.onFormFieldsReady?.(payload);
+    },
+    [formManager, bus]
+  );
 
   useEffect(() => {
     return () => {
@@ -662,10 +782,17 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
     };
   }, []);
 
-  // Reads the PDF's AcroForm fields into the FormManager in the background, when it holds none yet (Item 8).
+  // Reads the PDF's AcroForm fields into the FormManager in the background, respecting ingestPdfFields (#5/#6/#7).
   const ingestAcroForm = useCallback(
     (doc: pdfjsLib.PDFDocumentProxy) => {
-      if (formManager.getFields().length > 0) return;
+      const policy = latest.current.ingestPdfFields ?? 'auto';
+      const existingHostCount = formManager.getFields().length;
+      if (policy === 'never' || (policy === 'auto' && existingHostCount > 0)) {
+        emitFormFieldsReady(existingHostCount > 0 ? 'host' : 'pdf', existingHostCount);
+        return;
+      }
+
+      formManager._beginFieldLoad();
       let cancelled = false;
       const cancelFn = () => {
         cancelled = true;
@@ -673,6 +800,7 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
       activeIngestionRef.current = { cancel: cancelFn };
 
       (async () => {
+        let readyEmitted = false;
         try {
           const ingested = await extractAcroFormFields(doc, undefined, {
             viewportPage: pageRef.current.current,
@@ -680,14 +808,50 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
           });
           if (cancelled || pdfDocRef.current !== doc) return;
 
-          if (ingested.fields.length > 0) {
-            formManager.setFields(ingested.fields, false);
-            if (Object.keys(ingested.values).length > 0) {
-              formManager.setValues(ingested.values, { force: true });
-            }
+          const currentCount = formManager.getFields().length;
+          if ((latest.current.ingestPdfFields ?? 'auto') === 'auto' && currentCount > 0) {
+            emitFormFieldsReady('host', currentCount);
+            readyEmitted = true;
+            return;
           }
+
+          if (ingested.fields.length > 0) {
+            if (currentCount > 0) {
+              formManager.mergeFields(ingested.fields, false);
+              const unsetPdfValues: FormDataRecord = {};
+              for (const [k, v] of Object.entries(ingested.values)) {
+                if (formManager.getValue(k) === undefined) {
+                  unsetPdfValues[k] = v;
+                }
+              }
+              if (Object.keys(unsetPdfValues).length > 0) {
+                formManager.setValues(unsetPdfValues, { force: true });
+              }
+              if (latest.current.formData) {
+                formManager.setValues(latest.current.formData, { force: true });
+              }
+              emitFormFieldsReady('host', formManager.getFields().length);
+            } else {
+              formManager.setFields(ingested.fields, false);
+              if (Object.keys(ingested.values).length > 0) {
+                formManager.setValues(ingested.values, { force: true });
+              }
+              // Re-apply host formData on top of PDF values so host overrides never get clobbered
+              if (latest.current.formData) {
+                formManager.setValues(latest.current.formData, { force: true });
+              }
+              emitFormFieldsReady('pdf', formManager.getFields().length);
+            }
+          } else {
+            emitFormFieldsReady(currentCount > 0 ? 'host' : 'pdf', currentCount);
+          }
+          readyEmitted = true;
         } catch (e) {
           console.warn('[teamsync-pdf-viewer] Failed to ingest AcroForm fields in background:', e);
+          if (!cancelled && pdfDocRef.current === doc && !readyEmitted) {
+            const count = formManager.getFields().length;
+            emitFormFieldsReady(count > 0 ? 'host' : 'pdf', count);
+          }
         } finally {
           if (activeIngestionRef.current?.cancel === cancelFn) {
             activeIngestionRef.current = null;
@@ -695,7 +859,7 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
         }
       })();
     },
-    [formManager]
+    [formManager, emitFormFieldsReady]
   );
 
   // formMode 'static' -> 'interactive' while a document is open: read its fields now (a load in static mode skipped it).
@@ -733,9 +897,14 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
 
       // Ingest existing AcroForm fields in the background without blocking documentLoaded (Item 8). Not in static
       // form mode: the page shows the fields as the PDF draws them (see the formMode effect above for a later switch).
-      if (latest.current.formMode !== 'static') ingestAcroForm(doc);
+      if (latest.current.formMode !== 'static') {
+        ingestAcroForm(doc);
+      } else {
+        const count = formManager.getFields().length;
+        emitFormFieldsReady(count > 0 ? 'host' : 'pdf', count);
+      }
     },
-    [bus, annotationManager, ingestAcroForm]
+    [bus, annotationManager, ingestAcroForm, formManager, emitFormFieldsReady]
   );
 
   const handleLoadError = useCallback(
@@ -942,152 +1111,170 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
     }
   };
 
+  // When `renderPdfFormFields` is omitted, default to suppression (false -> suppress native AcroForm widgets,
+  // matching pdf.js default / StaticForms behavior) only in static mode; otherwise let callers explicitly opt into `false`.
+  const effectiveRenderPdfFormFields = renderPdfFormFields ?? (staticForms ? true : true);
+  const rootStyle = useMemo(
+    () => ({ ...customizationValue.themeVars, ...style } as React.CSSProperties),
+    [customizationValue.themeVars, style]
+  );
+
   return (
-    <ViewerBusContext.Provider value={bus}>
-      <div
-        ref={rootRef}
-        className={['tspdf-root', className].filter(Boolean).join(' ')}
-        style={style}
-        tabIndex={-1}
-        data-teamsync-pdf-viewer=""
-        onKeyDownCapture={handleRootKeyDownCapture}
-        onMouseDownCapture={handleRootMouseDownCapture}
-      >
-        {toolbar && (
-          <Header
-            activeTab={activeTab}
-            setActiveTab={(tab) => {
-              if (effectivePermissions.canAddAnnotations === false && tab === 'Annotate') return;
-              if (effectivePermissions.canCreateForms === false && tab === 'Forms') return;
-              handleSetActiveTab(tab);
+    <ViewerCustomizationContext.Provider value={customizationValue}>
+      <ViewerBusContext.Provider value={bus}>
+        <div
+          ref={rootRef}
+          className={['tspdf-root', className].filter(Boolean).join(' ')}
+          style={rootStyle}
+          tabIndex={-1}
+          data-teamsync-pdf-viewer=""
+          data-color-scheme={effectiveColorScheme}
+          onKeyDownCapture={handleRootKeyDownCapture}
+          onMouseDownCapture={handleRootMouseDownCapture}
+        >
+          {toolbar && (
+            <Header
+              activeTab={activeTab}
+              setActiveTab={(tab) => {
+                if (effectivePermissions.canAddAnnotations === false && tab === 'Annotate') return;
+                if (effectivePermissions.canCreateForms === false && tab === 'Forms') return;
+                handleSetActiveTab(tab, { fromUser: true });
+              }}
+              leftSidebarOpen={leftSidebarOpen}
+              setLeftSidebarOpen={(open) => { if (sidebars) setLeftSidebarOpen(open); }}
+              rightSidebarOpen={rightSidebarOpen}
+              setRightSidebarOpen={setRightSidebarOpen}
+              sidebarTab={sidebarTab}
+              scale={scale}
+              onZoomIn={() => setScale((s) => calculateNextZoomIn(s))}
+              onZoomOut={() => setScale((s) => calculateNextZoomOut(s))}
+              onZoomSet={(s) => setScale(clampScale(s))}
+              onOpenFile={openFilePicker}
+              onDownload={props.allowDownload === false ? undefined : () => bus.emit('action-download')}
+              onFullScreen={toggleFullscreen}
+              onSaveAs={props.allowDownload === false ? undefined : () => bus.emit('action-download')}
+              onPrint={props.allowPrint === false ? undefined : () => bus.emit('action-print')}
+              onOpenSettings={() => setIsSettingsOpen(true)}
+              onOpenAbout={() => setIsAboutModalOpen(true)}
+              onOpenSidebarTab={openSidebarTab}
+              pageTransition={pageTransition}
+              setPageTransition={setPageTransition}
+              pageLayout={pageLayout}
+              setPageLayout={setPageLayout}
+              rotation={rotation}
+              setRotation={setRotation}
+              enableAnnotations={annotationsEnabled}
+              enableSign={enableSign}
+              plugins={plugins}
+              permissions={effectivePermissions}
+              visibleTabs={runtimeVisibleTabs}
+              headerButtons={headerButtons}
+            />
+          )}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".pdf,application/pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) {
+                const url = URL.createObjectURL(file);
+                loadDocument(`${url}#filename=${encodeURIComponent(file.name)}`);
+              }
+              e.target.value = '';
             }}
-            leftSidebarOpen={leftSidebarOpen}
-            setLeftSidebarOpen={(open) => { if (sidebars) setLeftSidebarOpen(open); }}
-            rightSidebarOpen={rightSidebarOpen}
-            setRightSidebarOpen={setRightSidebarOpen}
-            sidebarTab={sidebarTab}
-            scale={scale}
-            onZoomIn={() => setScale((s) => calculateNextZoomIn(s))}
-            onZoomOut={() => setScale((s) => calculateNextZoomOut(s))}
-            onZoomSet={(s) => setScale(clampScale(s))}
-            onOpenFile={openFilePicker}
-            onDownload={props.allowDownload === false ? undefined : () => bus.emit('action-download')}
-            onFullScreen={toggleFullscreen}
-            onSaveAs={props.allowDownload === false ? undefined : () => bus.emit('action-download')}
-            onPrint={props.allowPrint === false ? undefined : () => bus.emit('action-print')}
-            onOpenSettings={() => setIsSettingsOpen(true)}
-            onOpenAbout={() => setIsAboutModalOpen(true)}
-            onOpenSidebarTab={openSidebarTab}
-            pageTransition={pageTransition}
-            setPageTransition={setPageTransition}
-            pageLayout={pageLayout}
-            setPageLayout={setPageLayout}
-            rotation={rotation}
-            setRotation={setRotation}
-            enableAnnotations={annotationsEnabled}
-            enableSign={enableSign}
-            plugins={plugins}
-            permissions={effectivePermissions}
+            aria-hidden="true"
           />
-        )}
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".pdf,application/pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
-          style={{ display: 'none' }}
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) {
-              const url = URL.createObjectURL(file);
-              loadDocument(`${url}#filename=${encodeURIComponent(file.name)}`);
-            }
-            e.target.value = '';
-          }}
-          aria-hidden="true"
-        />
-        <div style={{ display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative' }}>
-          {officeInfo && officeConversionState === 'converting' && (
-            <OfficeLoadingOverlay
-              fileType={officeInfo.fileType}
-              fileName={officeInfo.fileName}
+          <div style={{ display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative' }}>
+            {officeInfo && officeConversionState === 'converting' && (
+              <OfficeLoadingOverlay
+                fileType={officeInfo.fileType}
+                fileName={officeInfo.fileName}
+              />
+            )}
+            {officeInfo && officeConversionState === 'error' && (
+              <OfficeLoadingOverlay
+                fileType={officeInfo.fileType}
+                fileName={officeInfo.fileName}
+                error={officeConversionError}
+                onRetry={() => setLoadNonce((n) => n + 1)}
+              />
+            )}
+            <DocumentViewer
+              leftSidebarOpen={sidebars && leftSidebarOpen}
+              rightSidebarOpen={sidebars && rightSidebarOpen}
+              sidebarTab={sidebarTab}
+              setSidebarTab={setSidebarTab}
+              sidebars={sidebars}
+              activeTab={activeTab}
+              annotationManager={annotationManager}
+              initialDoc={resolvedPdfUrl}
+              loadNonce={loadNonce}
+              withCredentials={dynamicDocOptions?.withCredentials ?? withCredentials}
+              httpHeaders={dynamicDocOptions?.httpHeaders ?? httpHeaders}
+              customHeaders={dynamicDocOptions?.customHeaders ?? customHeaders}
+              rangeChunkSize={dynamicDocOptions?.rangeChunkSize ?? rangeChunkSize}
+              disableStream={dynamicDocOptions?.disableStream ?? disableStream}
+              disableAutoFetch={dynamicDocOptions?.disableAutoFetch ?? disableAutoFetch}
+              disableRange={dynamicDocOptions?.disableRange ?? disableRange}
+              worker={dynamicDocOptions?.worker ?? worker}
+              password={dynamicDocOptions?.password}
+              assets={assets}
+              redactions={redactions}
+              regexRedactions={regexRedactions}
+              scale={scale}
+              setScale={setScale}
+              onAnnotationsChange={handleAnnotationsChange}
+              onRedactionsChange={handleRedactionsChange}
+              onRedactionsApplied={handleRedactionsApplied}
+              onDocumentLoaded={handleDocumentLoaded}
+              onLoadError={handleLoadError}
+              onFirstPageRendered={handleFirstPageRendered}
+              onLoadProgress={handleLoadProgress}
+              onPageRendered={handlePageRendered}
+              onPageChange={handlePageChange}
+              pageTransition={pageTransition}
+              pageLayout={pageLayout}
+              rotation={rotation}
+              setRotation={setRotation}
+              watermark={watermark}
+              watermarkText={watermarkText}
+              enableAnnotations={annotationsEnabled}
+              initialPage={initialPage}
+              page={page}
+              transientHighlights={transientHighlights}
+              permissions={effectivePermissions}
+              hideAnnotationsUntilPageRendered={hideAnnotationsUntilPageRendered}
+              enableTextSelection={enableTextSelection}
+              defaultTool={defaultTool}
+              showSelectionTooltip={showSelectionTooltip}
+              initialScale={initialScale}
+              initialWidthRatio={initialWidthRatio ?? widthRatio}
+              responsive={responsive}
+              instance={instance}
+              targetViewer={targetViewer}
+              resolveLinkUrl={resolveLinkUrl}
+              onLinkClick={onLinkClick}
+              formManager={formManager}
+              staticForms={staticForms}
+              readonlyForms={readonlyForms}
+              renderPdfFormFields={effectiveRenderPdfFormFields}
+              annotationTools={propAnnotationTools}
+              formTools={propFormTools}
+              disabledTools={disabledToolsSet}
+              setActiveTab={(tab) => handleSetActiveTab(tab, { fromUser: true })}
+              onDownloadFilledPdf={props.allowDownload === false ? undefined : () => bus.emit('action-download')}
+              highlightedRoleId={highlightedRoleId}
             />
+          </div>
+          {isSettingsOpen && (
+            <SettingsModal onClose={() => setIsSettingsOpen(false)} watermarkText={watermarkText} setWatermarkText={setWatermarkText} />
           )}
-          {officeInfo && officeConversionState === 'error' && (
-            <OfficeLoadingOverlay
-              fileType={officeInfo.fileType}
-              fileName={officeInfo.fileName}
-              error={officeConversionError}
-              onRetry={() => setLoadNonce((n) => n + 1)}
-            />
-          )}
-          <DocumentViewer
-            leftSidebarOpen={sidebars && leftSidebarOpen}
-            rightSidebarOpen={sidebars && rightSidebarOpen}
-            sidebarTab={sidebarTab}
-            setSidebarTab={setSidebarTab}
-            sidebars={sidebars}
-            activeTab={activeTab}
-            annotationManager={annotationManager}
-            initialDoc={resolvedPdfUrl}
-            loadNonce={loadNonce}
-            withCredentials={dynamicDocOptions?.withCredentials ?? withCredentials}
-            httpHeaders={dynamicDocOptions?.httpHeaders ?? httpHeaders}
-            customHeaders={dynamicDocOptions?.customHeaders ?? customHeaders}
-            rangeChunkSize={dynamicDocOptions?.rangeChunkSize ?? rangeChunkSize}
-            disableStream={dynamicDocOptions?.disableStream ?? disableStream}
-            disableAutoFetch={dynamicDocOptions?.disableAutoFetch ?? disableAutoFetch}
-            disableRange={dynamicDocOptions?.disableRange ?? disableRange}
-            worker={dynamicDocOptions?.worker ?? worker}
-            password={dynamicDocOptions?.password}
-            assets={assets}
-            redactions={redactions}
-            regexRedactions={regexRedactions}
-            scale={scale}
-            setScale={setScale}
-            onAnnotationsChange={handleAnnotationsChange}
-            onRedactionsChange={handleRedactionsChange}
-            onRedactionsApplied={handleRedactionsApplied}
-            onDocumentLoaded={handleDocumentLoaded}
-            onLoadError={handleLoadError}
-            onFirstPageRendered={handleFirstPageRendered}
-            onLoadProgress={handleLoadProgress}
-            onPageRendered={handlePageRendered}
-            onPageChange={handlePageChange}
-            pageTransition={pageTransition}
-            pageLayout={pageLayout}
-            rotation={rotation}
-            setRotation={setRotation}
-            watermark={watermark}
-            watermarkText={watermarkText}
-            enableAnnotations={annotationsEnabled}
-            initialPage={initialPage}
-            page={page}
-            transientHighlights={transientHighlights}
-            permissions={effectivePermissions}
-            hideAnnotationsUntilPageRendered={hideAnnotationsUntilPageRendered}
-            enableTextSelection={enableTextSelection}
-            defaultTool={defaultTool}
-            showSelectionTooltip={showSelectionTooltip}
-            initialScale={initialScale}
-            initialWidthRatio={initialWidthRatio ?? widthRatio}
-            responsive={responsive}
-            instance={instance}
-            targetViewer={targetViewer}
-            resolveLinkUrl={resolveLinkUrl}
-            onLinkClick={onLinkClick}
-            formManager={formManager}
-            staticForms={staticForms}
-            setActiveTab={handleSetActiveTab}
-            onDownloadFilledPdf={props.allowDownload === false ? undefined : () => bus.emit('action-download')}
-            highlightedRoleId={highlightedRoleId}
-          />
+          {isAboutModalOpen && <AboutModal onClose={() => setIsAboutModalOpen(false)} />}
         </div>
-        {isSettingsOpen && (
-          <SettingsModal onClose={() => setIsSettingsOpen(false)} watermarkText={watermarkText} setWatermarkText={setWatermarkText} />
-        )}
-        {isAboutModalOpen && <AboutModal onClose={() => setIsAboutModalOpen(false)} />}
-      </div>
-    </ViewerBusContext.Provider>
+      </ViewerBusContext.Provider>
+    </ViewerCustomizationContext.Provider>
   );
 });
 

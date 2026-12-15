@@ -11,7 +11,17 @@ import type { PdfAssetPaths } from './pdfAssets';
 import type { WebViewerInstance } from './ViewerInstance';
 import type { OfficeConverterConfig, OfficeFileType } from '../office/types';
 import type { FormManager } from '../forms/FormManager';
-import type { FormField, FormDataRecord, FormRole, FormFeatureOptions } from '../forms/types';
+import type { FormField, FormDataRecord, FormRole, FormFeatureOptions, FormToolType } from '../forms/types';
+import type { ExportFontConfig } from './exportFonts';
+import type {
+  ViewerTabName,
+  AnnotationToolName,
+  HeaderButtonKey,
+  ViewerTheme,
+  ViewerColorScheme,
+  ViewerLabels,
+  ViewerComponentSlots,
+} from './customization';
 
 export type {
   PdfAssetPaths,
@@ -23,6 +33,15 @@ export type {
   FormDataRecord,
   FormRole,
   FormFeatureOptions,
+  FormToolType,
+  ExportFontConfig,
+  ViewerTabName,
+  AnnotationToolName,
+  HeaderButtonKey,
+  ViewerTheme,
+  ViewerColorScheme,
+  ViewerLabels,
+  ViewerComponentSlots,
 };
 
 export interface SearchBounds {
@@ -68,7 +87,7 @@ export interface WatermarkOptions {
 }
 
 /** How a viewer shows the document's form fields: see `WebViewerOptions.formMode`. */
-export type FormMode = 'interactive' | 'static';
+export type FormMode = 'interactive' | 'static' | 'readonly';
 
 export interface SDKPermissions {
   canAddAnnotations?: boolean;
@@ -186,6 +205,39 @@ export interface WebViewerOptions {
    * Switching from `'static'` to `'interactive'` while a document is open reads that document's fields then.
    */
   formMode?: FormMode;
+  /**
+   * Controls how form fields are read from the loaded PDF into FormManager (default `'auto'`).
+   * - `'auto'`: reads AcroForm fields from the PDF only when FormManager holds no fields yet (merging safely).
+   * - `'always'`: always reads PDF AcroForm fields on load and merges with any host fields.
+   * - `'never'`: never reads form fields from the PDF.
+   */
+  ingestPdfFields?: 'auto' | 'always' | 'never';
+  /**
+   * Controls whether pdf.js paints the PDF's own AcroForm widgets onto the page & thumbnail canvases.
+   * Defaults to `true` unless the host supplies `formFields`/`initialFormFields` or sets `ingestPdfFields: 'never'`
+   * (always `true` when `formMode` is `'static'`).
+   */
+  renderPdfFormFields?: boolean;
+  /** Visible tabs and their order (e.g. `['View', 'Annotate', 'Forms']` or `['Forms']`). */
+  tabs?: ViewerTabName[];
+  /** Subset of Annotate sub-toolbar tools to render and allow. */
+  annotationTools?: AnnotationToolName[];
+  /** Subset of Forms designer tools to render and allow. */
+  formTools?: FormToolType[];
+  /** Per-button visibility toggles in the header toolbar / menu. */
+  headerButtons?: Partial<Record<HeaderButtonKey, boolean>>;
+  /** Custom CSS theme variables applied to the viewer root and modal portals. */
+  theme?: ViewerTheme;
+  /** Color scheme (`'light'` default, `'dark'`, or `'auto'`). */
+  colorScheme?: ViewerColorScheme;
+  /** Localization locale (`'en'`, `'hi'`). */
+  locale?: string;
+  /** Custom overrides for visible UI text labels. */
+  labels?: Partial<ViewerLabels>;
+  /** Custom component slots replacing built-in dialogs/tags/page bar. */
+  components?: ViewerComponentSlots;
+  /** Unicode font definitions (`bytes` or `url`) embedded on PDF export for non-WinAnsi scripts (e.g. ₹, Hindi). */
+  exportFonts?: ExportFontConfig[];
   /** Custom or pre-populated FormManager instance. */
   formManager?: FormManager;
   /**
@@ -348,6 +400,7 @@ import type {
   FormFieldAddedEvent,
   FormFieldRemovedEvent,
   FormFieldUpdatedEvent,
+  LockedFieldClickedEvent,
 } from '../forms/types';
 
 /** Events available through `instance.on(type, listener)`. */
@@ -392,6 +445,14 @@ export interface ViewerEventMap {
   formDataChanged: { data: Record<string, any> };
   /** Full form fields schema changed event. */
   formFieldsChanged: { fields: FormField[] };
+  /** Fires once per loaded document after AcroForm ingestion (or host field resolution) and value application complete. */
+  formFieldsReady: { source: 'pdf' | 'host'; count: number };
+  /** Fires when a user clicks or focuses a locked/read-only form field in View mode. */
+  lockedFieldClicked: LockedFieldClickedEvent;
+  /** Fires when export renames colliding field names. */
+  fieldsRenamed: { renames: Array<{ from: string; to: string }> };
+  /** Fires when export records non-fatal warnings (e.g. failed signature image, overflow). */
+  exportWarnings: { warnings: Array<{ field: string; code: string; reason: string }> };
   /** Fires when an Office document begins conversion. */
   officeConverting: { fileType: OfficeFileType; url?: string; fileName?: string };
   /** Fires when an Office document finishes conversion successfully. */

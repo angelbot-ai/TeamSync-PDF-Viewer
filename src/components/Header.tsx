@@ -14,6 +14,7 @@ import type { SDKPermissions } from '../core/types';
 import type { ViewerPlugin } from '../plugins/types';
 import { useViewerBus, useBusEvent } from '../hooks/useViewerBus';
 import { MIN_SCALE, MAX_SCALE } from '../utils/zoomUtils';
+import { useViewerCustomization, type HeaderButtonKey, type ViewerTabName } from '../core/customization';
 
 interface HeaderProps {
   activeTab: string;
@@ -48,9 +49,11 @@ interface HeaderProps {
   enableSign?: boolean;
   plugins?: ViewerPlugin[];
   permissions?: SDKPermissions;
+  visibleTabs?: ViewerTabName[];
+  headerButtons?: Partial<Record<HeaderButtonKey, boolean>>;
 }
 
-const TABS = [
+const TABS: ViewerTabName[] = [
   'View', 'Annotate', 'Forms'
 ];
 
@@ -67,8 +70,11 @@ export default function Header({
   enableAnnotations,
   enableSign = false,
   plugins,
-  permissions
+  permissions,
+  visibleTabs,
+  headerButtons,
 }: HeaderProps) {
+  const { labels } = useViewerCustomization();
   const hasSignPlugin = plugins && plugins.some(p => p.id && p.id.toLowerCase().includes('sign'));
   const isSignVisible = enableSign === true && Boolean(hasSignPlugin);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -101,13 +107,16 @@ export default function Header({
   }, []);
 
   return (
-    <div style={{ 
-      display: 'flex', 
-      flexDirection: 'column',
-      borderBottom: '1px solid var(--border-color)',
-      backgroundColor: 'var(--toolbar-bg)',
-      color: 'var(--text-color)'
-    }}>
+    <div
+      className="tspdf-header"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        borderBottom: '1px solid var(--border-color)',
+        backgroundColor: 'var(--toolbar-bg)',
+        color: 'var(--text-color)'
+      }}
+    >
       <div style={{
         display: 'flex',
         alignItems: 'center',
@@ -117,35 +126,52 @@ export default function Header({
       }}>
         {/* Left Section */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          {headerButtons?.menu !== false && (
           <div ref={menuRef} style={{ position: 'relative' }}>
             <IconButton icon={<Menu size={18} />} title="Menu" onClick={() => setIsMenuOpen(!isMenuOpen)} active={isMenuOpen} />
             {isMenuOpen && (
               <div style={{ 
                 position: 'absolute', top: '100%', left: 0, marginTop: '4px',
-                backgroundColor: '#fff', borderRadius: '4px', boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+                backgroundColor: '#fff', color: '#0f172a', borderRadius: '4px', boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
                 width: '220px', zIndex: 1000, display: 'flex', flexDirection: 'column',
                 border: '1px solid var(--border-color)', overflow: 'hidden'
               }}>
-                {onOpenFile && (
-                  <MenuOption icon={<FolderOpen size={16} />} label="Open PDF..." onClick={() => { onOpenFile(); setIsMenuOpen(false); }} />
+                {onOpenFile && headerButtons?.openFile !== false && (
+                  <MenuOption icon={<FolderOpen size={16} />} label={labels.menuOpenPdf} onClick={() => { onOpenFile(); setIsMenuOpen(false); }} />
                 )}
-                <MenuOption icon={<Download size={16} />} label="Download" disabled={!onDownload} onClick={() => { onDownload?.(); setIsMenuOpen(false); }} />
-                <MenuOption icon={<Maximize size={16} />} label="Enter Full Screen" onClick={() => { onFullScreen(); setIsMenuOpen(false); }} />
-                <MenuOption icon={<Save size={16} />} label="Save As" disabled={!onSaveAs} onClick={() => { onSaveAs?.(); setIsMenuOpen(false); }} />
-                <MenuOption icon={<Printer size={16} />} label="Print" disabled={!onPrint} onClick={() => { onPrint?.(); setIsMenuOpen(false); }} />
+                {headerButtons?.download !== false && (
+                  <MenuOption icon={<Download size={16} />} label={labels.menuDownload} disabled={!onDownload} onClick={() => { onDownload?.(); setIsMenuOpen(false); }} />
+                )}
+                {headerButtons?.fullscreen !== false && (
+                  <MenuOption icon={<Maximize size={16} />} label={labels.menuFullScreen} onClick={() => { onFullScreen(); setIsMenuOpen(false); }} />
+                )}
+                {headerButtons?.saveAs !== false && (
+                  <MenuOption icon={<Save size={16} />} label={labels.menuSaveAs} disabled={!onSaveAs} onClick={() => { onSaveAs?.(); setIsMenuOpen(false); }} />
+                )}
+                {headerButtons?.print !== false && (
+                  <MenuOption icon={<Printer size={16} />} label={labels.menuPrint} disabled={!onPrint} onClick={() => { onPrint?.(); setIsMenuOpen(false); }} />
+                )}
                 <div style={{ height: '1px', backgroundColor: 'var(--border-color)', margin: '4px 0' }} />
-                <MenuOption icon={<Layers size={16} color="#0284c7" />} label="Compare PDF (Demo)" onClick={() => { window.dispatchEvent(new CustomEvent('action-start-compare', { detail: { docA: '/sample_v1.pdf', docB: '/sample_v2.pdf', options: { mode: 'side-by-side' } } })); setIsMenuOpen(false); }} />
-                <MenuOption icon={<Settings size={16} />} label="Settings" onClick={() => { onOpenSettings(); setIsMenuOpen(false); }} />
+                {headerButtons?.compare !== false && (
+                  <MenuOption icon={<Layers size={16} color="#0284c7" />} label={labels.menuCompare ?? 'Compare PDF (Demo)'} onClick={() => { window.dispatchEvent(new CustomEvent('action-start-compare', { detail: { docA: '/sample_v1.pdf', docB: '/sample_v2.pdf', options: { mode: 'side-by-side' } } })); setIsMenuOpen(false); }} />
+                )}
+                {headerButtons?.settings !== false && (
+                  <MenuOption icon={<Settings size={16} />} label={labels.menuSettings} onClick={() => { onOpenSettings(); setIsMenuOpen(false); }} />
+                )}
               </div>
             )}
           </div>
-          <IconButton 
-            icon={<PanelLeft size={18} />} 
-            title="Toggle Left Panel"
-            active={leftSidebarOpen}
-            onClick={() => setLeftSidebarOpen(!leftSidebarOpen)} 
-          />
+          )}
+          {headerButtons?.leftPanel !== false && (
+            <IconButton 
+              icon={<PanelLeft size={18} />} 
+              title="Toggle Left Panel"
+              active={leftSidebarOpen}
+              onClick={() => setLeftSidebarOpen(!leftSidebarOpen)} 
+            />
+          )}
           <div style={{ width: '1px', height: '24px', backgroundColor: 'var(--border-color)', margin: '0 4px' }} />
+          {headerButtons?.viewSettings !== false && (
           <div ref={viewSettingsRef} style={{ position: 'relative' }}>
             <div style={{ position: 'relative' }}>
               <IconButton 
@@ -229,6 +255,8 @@ export default function Header({
               </div>
             )}
           </div>
+          )}
+          {headerButtons?.zoom !== false && (
           <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
             <div ref={zoomMenuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
               <div style={{
@@ -287,25 +315,35 @@ export default function Header({
             </div>
             <IconButton 
               icon={<MinusCircle size={18} color={scale <= MIN_SCALE ? 'var(--border-color)' : 'var(--text-muted)'} />} 
-              title="Zoom Out" 
+              title={labels.zoomOut ?? 'Zoom Out'} 
               onClick={onZoomOut} 
               disabled={scale <= MIN_SCALE}
             />
             <IconButton 
               icon={<PlusCircle size={18} color={scale >= MAX_SCALE ? 'var(--border-color)' : 'var(--text-muted)'} />} 
-              title="Zoom In" 
+              title={labels.zoomIn ?? 'Zoom In'} 
               onClick={onZoomIn} 
               disabled={scale >= MAX_SCALE}
             />
           </div>
-          <div style={{ width: '1px', height: '24px', backgroundColor: 'var(--border-color)', margin: '0 4px' }} />
-          <IconButton icon={<MousePointer size={18} />} title="Select Text" active={headerTool === 'select'} onClick={() => bus.emit('action-set-tool', { tool: 'select' })} />
-          <IconButton icon={<Hand size={18} />} title="Pan Tool" active={headerTool === 'pan'} onClick={() => bus.emit('action-set-tool', { tool: 'pan' })} />
+          )}
+          {(headerButtons?.select !== false || headerButtons?.pan !== false) && (
+            <>
+              <div style={{ width: '1px', height: '24px', backgroundColor: 'var(--border-color)', margin: '0 4px' }} />
+              {headerButtons?.select !== false && (
+                <IconButton icon={<MousePointer size={18} />} title={labels.selectText ?? 'Select Text'} active={headerTool === 'select'} onClick={() => bus.emit('action-set-tool', { tool: 'select' })} />
+              )}
+              {headerButtons?.pan !== false && (
+                <IconButton icon={<Hand size={18} />} title={labels.panTool ?? 'Pan Tool'} active={headerTool === 'pan'} onClick={() => bus.emit('action-set-tool', { tool: 'pan' })} />
+              )}
+            </>
+          )}
         </div>
 
         {/* Center Section: Tabs */}
         <div style={{ display: 'flex', alignItems: 'flex-end', height: '100%', gap: '16px' }}>
           {TABS.filter(tab => {
+            if (visibleTabs && !visibleTabs.includes(tab)) return false;
             if (tab === 'Annotate' && (enableAnnotations === false || permissions?.canAddAnnotations === false)) return false;
             if (tab === 'Forms' && permissions?.canCreateForms === false) return false;
             return true;
@@ -325,7 +363,7 @@ export default function Header({
                 padding: '0 4px'
               }}
             >
-              {tab}
+              {tab === 'View' ? labels.tabView : tab === 'Annotate' ? labels.tabAnnotate : labels.tabForms}
             </div>
           ))}
         </div>
@@ -367,24 +405,30 @@ export default function Header({
 
           <div style={{ width: '1px', height: '24px', backgroundColor: 'var(--border-color)', margin: '0 4px' }} />
 
-          <IconButton 
-            icon={<Info size={18} />} 
-            title="About / Info"
-            onClick={onOpenAbout} 
-          />
+          {headerButtons?.about !== false && (
+            <IconButton 
+              icon={<Info size={18} />} 
+              title={labels.about ?? 'About / Info'}
+              onClick={onOpenAbout} 
+            />
+          )}
 
-          <IconButton 
-            icon={<Search size={18} />} 
-            title="Search"
-            active={rightSidebarOpen && sidebarTab === 'Search'}
-            onClick={() => onOpenSidebarTab('Search')} 
-          />
-          <IconButton 
-            icon={<MessageSquare size={18} />} 
-            title="Comments"
-            active={rightSidebarOpen && sidebarTab === 'Comments'}
-            onClick={() => onOpenSidebarTab('Comments')} 
-          />
+          {headerButtons?.search !== false && (
+            <IconButton 
+              icon={<Search size={18} />} 
+              title={labels.search ?? 'Search'}
+              active={rightSidebarOpen && sidebarTab === 'Search'}
+              onClick={() => onOpenSidebarTab('Search')} 
+            />
+          )}
+          {headerButtons?.comments !== false && (
+            <IconButton 
+              icon={<MessageSquare size={18} />} 
+              title={labels.comments ?? 'Comments'}
+              active={rightSidebarOpen && sidebarTab === 'Comments'}
+              onClick={() => onOpenSidebarTab('Comments')} 
+            />
+          )}
         </div>
       </div>
     </div>

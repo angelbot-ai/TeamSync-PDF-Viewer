@@ -8,6 +8,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { X, PenTool, Type, Upload, ShieldCheck, RefreshCw, Check } from 'lucide-react';
 import type { FormField, FormSignatureValue, SignatureType, FormRole } from '../forms/types';
 import type { ViewerUser } from '../core/types';
+import { ViewerModalPortal } from './ViewerModalPortal';
 
 interface FormSignatureModalProps {
   field: FormField;
@@ -71,9 +72,17 @@ export const FormSignatureModal: React.FC<FormSignatureModalProps> = ({
   const isDrawingRef = useRef(false);
   const strokesRef = useRef<Array<{ points: { x: number; y: number }[]; color: string; width: number }>>([]);
   const [hasDrawn, setHasDrawn] = useState(false);
+  const hasDrawnRef = useRef(hasDrawn);
+  const initialSigDataUrl = typeof currentValue === 'object' ? currentValue?.dataUrl : undefined;
+  const [previewDateStr] = useState<string>(() => new Date().toLocaleString('en-GB'));
   const [penColor, setPenColor] = useState('#0f172a');
   const penColorRef = useRef(penColor);
-  penColorRef.current = penColor;
+  useEffect(() => {
+    hasDrawnRef.current = hasDrawn;
+  }, [hasDrawn]);
+  useEffect(() => {
+    penColorRef.current = penColor;
+  }, [penColor]);
 
   // Generate or read certificate fingerprint
   const [certFingerprint] = useState<string>(() => {
@@ -138,7 +147,7 @@ export const FormSignatureModal: React.FC<FormSignatureModalProps> = ({
       redrawCanvas();
 
       // If existing signature dataUrl exists and no strokes yet, draw it
-      if (typeof currentValue === 'object' && currentValue?.dataUrl && strokesRef.current.length === 0 && !hasDrawn) {
+      if (initialSigDataUrl && strokesRef.current.length === 0 && !hasDrawnRef.current) {
         const img = new Image();
         img.onload = () => {
           const rect = canvas.getBoundingClientRect();
@@ -147,12 +156,12 @@ export const FormSignatureModal: React.FC<FormSignatureModalProps> = ({
           ctx.drawImage(img, 0, 0, w, h);
           setHasDrawn(true);
         };
-        img.src = currentValue.dataUrl;
+        img.src = initialSigDataUrl;
       }
     }, 20);
 
     return () => clearTimeout(timer);
-  }, [signatureType, electronicTab, redrawCanvas]);
+  }, [signatureType, electronicTab, redrawCanvas, initialSigDataUrl]);
 
   // Window-level mouseup / touchend listeners so strokes end cleanly if pointer leaves canvas
   useEffect(() => {
@@ -369,31 +378,34 @@ export const FormSignatureModal: React.FC<FormSignatureModalProps> = ({
   const accentColor = role?.color || '#0284c7';
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        backgroundColor: 'rgba(15, 23, 42, 0.65)',
-        backdropFilter: 'blur(3px)',
-        zIndex: 9999,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '16px',
-        animation: 'fadeIn 0.15s ease-out',
-        pointerEvents: 'auto',
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <ViewerModalPortal>
       <div
+        className="tspdf-modal"
         style={{
-          backgroundColor: '#ffffff',
-          borderRadius: '12px',
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          backgroundColor: 'rgba(15, 23, 42, 0.65)',
+          backdropFilter: 'blur(3px)',
+          zIndex: 9999,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '16px',
+          animation: 'fadeIn 0.15s ease-out',
+          pointerEvents: 'auto',
+        }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div
+          style={{
+            backgroundColor: '#ffffff',
+            color: '#0f172a',
+            borderRadius: '12px',
           boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2), 0 10px 10px -5px rgba(0, 0, 0, 0.08)',
           width: '100%',
           maxWidth: '560px',
@@ -614,6 +626,9 @@ export const FormSignatureModal: React.FC<FormSignatureModalProps> = ({
                 fontSize: '13px',
                 outline: 'none',
                 boxSizing: 'border-box',
+                backgroundColor: '#ffffff',
+                color: '#0f172a',
+                colorScheme: 'light',
               }}
             />
           </div>
@@ -939,6 +954,8 @@ export const FormSignatureModal: React.FC<FormSignatureModalProps> = ({
                     border: '1px solid #cbd5e1',
                     fontSize: '13px',
                     backgroundColor: '#ffffff',
+                    color: '#0f172a',
+                    colorScheme: 'light',
                     outline: 'none',
                     boxSizing: 'border-box',
                     cursor: 'pointer',
@@ -994,7 +1011,7 @@ export const FormSignatureModal: React.FC<FormSignatureModalProps> = ({
                     </div>
                   )}
                   <div style={{ fontSize: '11px', color: '#475569', marginBottom: '2px' }}>
-                    Date: {new Date().toLocaleString('en-GB')}
+                    Date: {previewDateStr}
                   </div>
                   <div style={{ fontSize: '11px', color: '#475569', marginBottom: '6px' }}>
                     Reason: {signingReason}
@@ -1112,6 +1129,7 @@ export const FormSignatureModal: React.FC<FormSignatureModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+      </div>
+    </ViewerModalPortal>
   );
 };

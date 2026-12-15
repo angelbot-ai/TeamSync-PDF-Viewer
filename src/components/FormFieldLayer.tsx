@@ -5,12 +5,15 @@
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Settings, Trash2, Copy, Lock, PenTool, ShieldCheck, Check, User } from 'lucide-react';
-import type { FormField, FormToolType, FormDataRecord, FormRole, FormSignatureValue, FormFeatureOptions } from '../forms/types';
+import type { FormField, FormToolType, FormDataRecord, FormRole, FormSignatureValue, FormFeatureOptions, LockedFieldClickedEvent } from '../forms/types';
 import type { FormManager } from '../forms/FormManager';
 import { FormFieldEditorModal } from './FormFieldEditorModal';
 import { FormSignatureModal } from './FormSignatureModal';
 import { convertToRotatedRect, convertToUnrotated } from '../utils/rotationUtils';
 import { generateSecureId } from '../annotations/ids';
+import { normalizeCheckboxValue } from '../forms/valueUtils';
+import { normalizeDateTimeValue, formatDateTimeDisplay } from '../forms/dateUtils';
+import { useViewerCustomization } from '../core/customization';
 
 interface FormFieldLayerProps {
   pageNum: number;
@@ -23,6 +26,7 @@ interface FormFieldLayerProps {
   setActiveTool: (tool: FormToolType) => void;
   formManager: FormManager;
   canFillForms?: boolean;
+  readonlyForms?: boolean;
   showFlowOrder?: boolean;
   selectedRoleFilter?: string | null;
   highlightedRoleId?: string | null;
@@ -41,10 +45,12 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
   setActiveTool,
   formManager,
   canFillForms = true,
+  readonlyForms = false,
   showFlowOrder = true,
   selectedRoleFilter = null,
   highlightedRoleId = null,
 }) => {
+  const { components, labels } = useViewerCustomization();
   const [fields, setFields] = useState<FormField[]>(() => formManager.getFieldsForPage(pageNum));
   const [values, setValues] = useState<FormDataRecord>(() => formManager.getValues());
   const [roles, setRoles] = useState<FormRole[]>(() => formManager.getRoles());
@@ -52,8 +58,11 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
   const [activeFieldId, setActiveFieldId] = useState<string | null>(() => formManager.getActiveFieldId());
   const [options, setOptions] = useState<FormFeatureOptions>(() => formManager.getOptions());
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
+  const [hoveredFieldId, setHoveredFieldId] = useState<string | null>(null);
+  const [focusedDateFieldId, setFocusedDateFieldId] = useState<string | null>(null);
   const [editingField, setEditingField] = useState<FormField | null>(null);
   const [signingField, setSigningField] = useState<FormField | null>(null);
+  const shiftHeldRef = useRef(false);
 
   // Drag creation state
   const [creationRect, setCreationRect] = useState<{ startX: number; startY: number; curX: number; curY: number } | null>(null);
@@ -118,22 +127,41 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
     }
   }, [activeFieldId, activeTab]);
 
-  // Keyboard deletion of selected field in builder
+  // Keyboard deletion of selected field, Escape tool reset, and Shift-hold sticky creation in builder
   useEffect(() => {
-    if (activeTab !== 'Forms' || !selectedFieldId) return;
+    if (activeTab !== 'Forms') {
+      shiftHeldRef.current = false;
+      return;
+    }
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (editingField) return; // Don't delete if modal is open
-      if ((e.key === 'Delete' || e.key === 'Backspace') && !['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) {
+      if (e.key === 'Shift') shiftHeldRef.current = true;
+      if (editingField) return;
+      const targetTag = (e.target as HTMLElement)?.tagName;
+      if (e.key === 'Escape') {
+        setCreationRect(null);
+        setSelectedFieldId(null);
+        if (activeTool !== 'select') setActiveTool('select');
+        return;
+      }
+      if (selectedFieldId && (e.key === 'Delete' || e.key === 'Backspace') && !['INPUT', 'TEXTAREA', 'SELECT'].includes(targetTag)) {
         e.preventDefault();
         formManager.deleteField(selectedFieldId);
         setSelectedFieldId(null);
       }
     };
 
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') shiftHeldRef.current = false;
+    };
+
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeTab, selectedFieldId, formManager, editingField]);
+    window.addEventListener('keyup', handleKeyUp);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+    };
+  }, [activeTab, activeTool, setActiveTool, selectedFieldId, formManager, editingField]);
 
   // Convert mouse event coordinates to unrotated PDF points
   const getPdfCoordinates = useCallback((e: React.MouseEvent | MouseEvent) => {
@@ -173,19 +201,21 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
         const newY = Math.max(0, Math.min(basePageHeight - initialField.height, initialField.y + dy));
         formManager.updateField(fieldId, { x: Math.round(newX), y: Math.round(newY) }, false);
       } else if (type === 'resize' && handle) {
+        const minW = options.minFieldSize?.width ?? 12;
+        const minH = options.minFieldSize?.height ?? 8;
         let { x, y, width, height } = initialField;
-        if (handle.includes('e')) width = Math.max(30, initialField.width + dx);
-        if (handle.includes('s')) height = Math.max(20, initialField.height + dy);
+        if (handle.includes('e')) width = Math.max(minW, initialField.width + dx);
+        if (handle.includes('s')) height = Math.max(minH, initialField.height + dy);
         if (handle.includes('w')) {
           const proposedW = initialField.width - dx;
-          if (proposedW >= 30) {
+          if (proposedW >= minW) {
             width = proposedW;
             x = initialField.x + dx;
           }
         }
         if (handle.includes('n')) {
           const proposedH = initialField.height - dy;
-          if (proposedH >= 20) {
+          if (proposedH >= minH) {
             height = proposedH;
             y = initialField.y + dy;
           }
@@ -204,9 +234,9 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
       const pt = getPdfCoordinates(e);
       setCreationRect(prev => prev ? { ...prev, curX: pt.x, curY: pt.y } : null);
     }
-  }, [creationRect, getPdfCoordinates, basePageWidth, basePageHeight, formManager]);
+  }, [creationRect, getPdfCoordinates, basePageWidth, basePageHeight, formManager, options.minFieldSize]);
 
-  const handleMouseUp = useCallback(() => {
+  const handleMouseUp = useCallback((e?: MouseEvent) => {
     if (dragRef.current) {
       dragRef.current = null;
     }
@@ -214,11 +244,15 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
     if (creationRect) {
       const minX = Math.min(creationRect.startX, creationRect.curX);
       const minY = Math.min(creationRect.startY, creationRect.curY);
-      const w = Math.abs(creationRect.curX - creationRect.startX);
-      const h = Math.abs(creationRect.curY - creationRect.startY);
+      const rawW = Math.abs(creationRect.curX - creationRect.startX);
+      const rawH = Math.abs(creationRect.curY - creationRect.startY);
+      const minW = options.minFieldSize?.width ?? 12;
+      const minH = options.minFieldSize?.height ?? 8;
 
-      // Only create if rectangle has reasonable dimensions and active creation tool
-      if (activeTool && activeTool !== 'select' && w >= 20 && h >= 15) {
+      // Ignore accidental micro-clicks (< 4pt in both dimensions); otherwise clamp small drags to shared minFieldSize (#19).
+      if (activeTool && activeTool !== 'select' && (rawW >= 4 || rawH >= 4)) {
+        const w = Math.max(minW, rawW);
+        const h = Math.max(minH, rawH);
         const defaultLabels: Record<string, string> = {
           textbox: 'Text Field',
           textarea: 'Text Area',
@@ -234,10 +268,11 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
         const targetRoleId = selectedRoleFilter || undefined;
         const isSig = activeTool === 'signature';
         const isDigitalSig = activeTool === 'digital_signature';
+        const baseName = activeTool === 'textbox' ? 'textbox' : activeTool;
 
         const newField: FormField = {
           id: newId(),
-          name: `${activeTool}_${existingCount + 1}`,
+          name: formManager.getNextUniqueFieldName(baseName),
           label: defaultLabels[activeTool] || 'Field',
           type: activeTool === 'textbox' ? 'text' : (activeTool as any),
           pageIndex: pageNum,
@@ -248,11 +283,11 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
           required: false,
           roleId: targetRoleId,
           flowOrder: existingCount + 1,
-          fontSize: 13,
+          fontSize: options.defaultFontSize ?? 13,
           textColor: '#0f172a',
           backgroundColor: '#ffffff',
           borderRadius: 3,
-          borderWidth: 1,
+          borderWidth: options.fieldBorderWidth ?? 1,
           options: ['checklist', 'dropdown', 'radio'].includes(activeTool)
             ? ['Option 1', 'Option 2', 'Option 3']
             : undefined,
@@ -263,12 +298,15 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
 
         formManager.addField(newField);
         setSelectedFieldId(newField.id);
-        setActiveTool('select');
+        const keepTool = Boolean(options.stickyFieldTools || shiftHeldRef.current || e?.shiftKey);
+        if (!keepTool) {
+          setActiveTool('select');
+        }
       }
 
       setCreationRect(null);
     }
-  }, [creationRect, activeTool, pageNum, formManager, setActiveTool, selectedRoleFilter]);
+  }, [creationRect, activeTool, pageNum, formManager, setActiveTool, selectedRoleFilter, options]);
 
   useEffect(() => {
     window.addEventListener('mousemove', handleMouseMove);
@@ -311,7 +349,7 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
     const dup: FormField = {
       ...field,
       id: newId(),
-      name: `${field.name}_copy`,
+      name: formManager.getNextUniqueFieldName(`${field.name}_copy`),
       x: Math.min(basePageWidth - field.width, field.x + 20),
       y: Math.min(basePageHeight - field.height, field.y + 20),
       flowOrder: field.flowOrder !== undefined ? field.flowOrder + 1 : undefined,
@@ -383,7 +421,12 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
       {creationBox}
 
       {/* Render All Form Fields for this page */}
-      {fields.map((field) => {
+      {(() => {
+        const visibleRotatedFields = fields.map((f) => ({
+          id: f.id,
+          rot: convertToRotatedRect(f.x, f.y, f.width, f.height, rotation, unW, unH),
+        }));
+        return fields.map((field) => {
         const rot = convertToRotatedRect(field.x, field.y, field.width, field.height, rotation, unW, unH);
         const isSelected = activeTab === 'Forms' && selectedFieldId === field.id;
         const fieldValue = values[field.name] !== undefined ? values[field.name] : (field.defaultValue ?? '');
@@ -396,6 +439,12 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
         // BUILDER MODE PRESENTATION
         // --------------------------------------------------------------------------------------
         if (activeTab === 'Forms') {
+          const labelTokens = options.fieldLabels ?? ['flowOrder', 'name', 'party', 'type'];
+          const showFlowBadge = labelTokens.includes('flowOrder') && showFlowOrder && field.flowOrder !== undefined;
+          const showNameBadge = labelTokens.includes('name');
+          const showRoleBadge = labelTokens.includes('party');
+          const showTypeBadge = labelTokens.includes('type');
+
           return (
             <div
               key={field.id}
@@ -431,12 +480,12 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
               }}
             >
               {/* Field Label, Flow Order & Role Badge */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px', overflow: 'hidden' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '4px', minWidth: 0, overflow: 'hidden' }}>
-                  {showFlowOrder && field.flowOrder !== undefined && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px', overflow: 'hidden', minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flex: '1 1 28px', minWidth: showNameBadge ? '28px' : 0, overflow: 'hidden' }}>
+                  {showFlowBadge && (
                     <span
                       style={{
-                        fontSize: `${Math.max(9, 10 * scale)}px`,
+                        fontSize: `${Math.min(11, Math.max(9, 10 * scale))}px`,
                         fontWeight: 700,
                         backgroundColor: fieldColor,
                         color: '#ffffff',
@@ -450,29 +499,35 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                       #{field.flowOrder}
                     </span>
                   )}
-                  <span
-                    style={{
-                      fontSize: `${Math.max(10, 11 * scale)}px`,
-                      fontWeight: 600,
-                      color: fieldColor,
-                      whiteSpace: 'nowrap',
-                      textOverflow: 'ellipsis',
-                      overflow: 'hidden',
-                    }}
-                  >
-                    {field.label || field.name}
-                    {field.required && <span style={{ color: '#ef4444' }}> *</span>}
-                  </span>
+                  {showNameBadge && (
+                    <span
+                      style={{
+                        fontSize: `${Math.min(12, Math.max(10, 11 * scale))}px`,
+                        fontWeight: 600,
+                        color: fieldColor,
+                        whiteSpace: 'nowrap',
+                        textOverflow: 'ellipsis',
+                        overflow: 'hidden',
+                        flex: '1 1 28px',
+                        minWidth: '28px',
+                      }}
+                      title={field.label || field.name}
+                    >
+                      {field.label || field.name}
+                      {field.required && <span style={{ color: '#ef4444' }}> *</span>}
+                    </span>
+                  )}
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
-                  {role ? (
+                {(showRoleBadge || showTypeBadge) && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 1, minWidth: 0, overflow: 'hidden' }}>
+                  {showRoleBadge && (role ? (
                     <span
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: '3px',
-                        fontSize: `${Math.max(8, 9 * scale)}px`,
+                        fontSize: `${Math.min(10, Math.max(8, 9 * scale))}px`,
                         backgroundColor: `${fieldColor}22`,
                         color: fieldColor,
                         border: `1px solid ${fieldColor}44`,
@@ -480,9 +535,11 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                         borderRadius: '10px',
                         fontWeight: 600,
                         whiteSpace: 'nowrap',
-                        maxWidth: `${140 * scale}px`,
+                        maxWidth: `${Math.min(110, 90 * scale)}px`,
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
+                        flexShrink: 1,
+                        minWidth: 0,
                       }}
                       title={`Role: ${role.name}`}
                     >
@@ -492,33 +549,40 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                   ) : (
                     <span
                       style={{
-                        fontSize: `${Math.max(8, 9 * scale)}px`,
+                        fontSize: `${Math.min(10, Math.max(8, 9 * scale))}px`,
                         backgroundColor: '#f1f5f9',
                         color: '#64748b',
                         padding: '1px 5px',
                         borderRadius: '3px',
                         fontWeight: 500,
+                        flexShrink: 1,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
                       }}
                       title="Open for anyone to fill"
                     >
                       Anyone
                     </span>
-                  )}
+                  ))}
 
-                  <span
-                    style={{
-                      fontSize: `${Math.max(8, 9 * scale)}px`,
-                      backgroundColor: '#e0f2fe',
-                      color: '#0284c7',
-                      padding: '1px 4px',
-                      borderRadius: '3px',
-                      textTransform: 'uppercase',
-                      fontWeight: 700,
-                    }}
-                  >
-                    {field.type}
-                  </span>
+                  {showTypeBadge && (
+                    <span
+                      style={{
+                        fontSize: `${Math.min(10, Math.max(8, 9 * scale))}px`,
+                        backgroundColor: '#e0f2fe',
+                        color: '#0284c7',
+                        padding: '1px 4px',
+                        borderRadius: '3px',
+                        textTransform: 'uppercase',
+                        fontWeight: 700,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {field.type}
+                    </span>
+                  )}
                 </div>
+                )}
               </div>
 
               {/* 'Sign Here' Arrow Flag Tag on Signature Placeholders (Builder Mode) */}
@@ -635,7 +699,9 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                         const nextRole = roles.find((r) => r.id === nextId);
                         formManager.updateField(field.id, {
                           roleId: nextId,
-                          borderColor: nextRole ? nextRole.color : undefined,
+                          ...(options.borderColorFromRole !== false
+                            ? { borderColor: nextRole ? nextRole.color : undefined }
+                            : {}),
                         });
                       }}
                       style={{
@@ -766,10 +832,30 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
 
         const effectiveCanFill = canFillForms && options.canFillForms !== false;
         const isReadOnly = !effectiveCanFill || field.readOnly || isAssignedToOther;
+        const lockReason: LockedFieldClickedEvent['reason'] = !effectiveCanFill
+          ? 'permissions'
+          : field.readOnly
+          ? 'readOnly'
+          : 'role';
         const isActive = activeFieldId === field.id;
+        const isHovered = hoveredFieldId === field.id;
 
-        // Custom styled dimensions and appearance (F9: scale proportionally without rigid 10px clamp)
-        const effectiveFontSizePx = Math.max(7, (field.fontSize || 13) * scale);
+        // Custom styled dimensions and appearance (#24: support defaultFontSize & 'auto' shrink-to-fit)
+        const rawFontSize = field.fontSize ?? options.defaultFontSize ?? 13;
+        let baseFontPt: number;
+        if (rawFontSize === 'auto') {
+          const baseFit = field.type === 'textarea' ? 11 : Math.max(7, Math.min(14, rot.height * 0.58));
+          const textStr = typeof fieldValue === 'string' ? fieldValue : '';
+          if (field.type !== 'textarea' && textStr.length > 0 && rot.width > 0) {
+            const estRatio = rot.width / Math.max(1, textStr.length * baseFit * 0.52);
+            baseFontPt = estRatio < 1 ? Math.max(7, baseFit * estRatio) : baseFit;
+          } else {
+            baseFontPt = baseFit;
+          }
+        } else {
+          baseFontPt = rawFontSize;
+        }
+        const effectiveFontSizePx = Math.max(7, baseFontPt * scale);
         const effectiveFontFamily = field.fontFamily || 'inherit';
         const effectiveFontWeight = field.fontWeight || 'normal';
         const effectiveFontStyle = field.fontStyle || 'normal';
@@ -785,15 +871,26 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
           ? 'transparent'
           : field.backgroundColor || '#ffffff';
 
+        const resolvedPartyColor = options.borderColorFromRole !== false ? role?.color : undefined;
         const effectiveBorderColor = isAssignedToOther
           ? '#cbd5e1'
-          : role
-          ? (field.borderColor || role.color)
-          : (field.borderColor && !roles.some((r) => r.color === field.borderColor) ? field.borderColor : '#94a3b8');
+          : (field.borderColor || resolvedPartyColor || '#94a3b8');
 
-        const effectiveBorderWidth = field.borderWidth ?? 1.5;
+        const effectiveBorderWidth = field.borderWidth ?? options.fieldBorderWidth ?? 1.5;
         const effectiveBorderRadius = field.borderRadius ?? 3;
         const isHighlighted = Boolean(highlightedRoleId && field.roleId === highlightedRoleId);
+        const lockedTitle =
+          field.lockedReason ||
+          (lockReason === 'role'
+            ? `Locked: Belongs to ${role?.name || 'another role'}`
+            : lockReason === 'readOnly'
+            ? 'Read-only field'
+            : 'Signing / editing locked');
+        const resolvedTitle = isReadOnly
+          ? lockedTitle
+          : role
+          ? `Role: ${role.name}`
+          : undefined;
 
         const isSignature = field.type === 'signature' || field.type === 'digital_signature';
         const sigVal: FormSignatureValue | null =
@@ -838,26 +935,69 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
           formManager.setActiveFieldId(field.id);
         };
 
+        const tagMode = readonlyForms ? 'none' : (options.fieldTags ?? 'full');
+        const shouldShowTag =
+          tagMode === 'full' ||
+          tagMode === 'compact' ||
+          (tagMode === 'hover' && (isHovered || isActive));
+        const hasFieldAboveCollision = visibleRotatedFields.some(
+          (other) =>
+            other.id !== field.id &&
+            Math.min(rot.x + rot.width, other.rot.x + other.rot.width) > Math.max(rot.x, other.rot.x) &&
+            other.rot.y + other.rot.height <= rot.y + 4 &&
+            (rot.y - (other.rot.y + other.rot.height)) * scale < 22
+        );
+        const placeTagBelow = rot.y * scale < 22 || hasFieldAboveCollision;
+        const tagPositionStyle: React.CSSProperties = placeTagBelow
+          ? { top: 'calc(100% + 2px)' }
+          : { bottom: 'calc(100% + 2px)' };
+        const cappedTagFontPx = Math.min(11, Math.max(8, 9 * scale));
+
         return (
           <div
             key={field.id}
+            onMouseEnter={() => setHoveredFieldId(field.id)}
+            onMouseLeave={() => setHoveredFieldId((prev) => (prev === field.id ? null : prev))}
             style={{
               position: 'absolute',
               left: `${rot.x * scale}px`,
               top: `${rot.y * scale}px`,
               width: `${rot.width * scale}px`,
               height: `${rot.height * scale}px`,
-              zIndex: isActive ? 22 : 16,
+              zIndex: isActive ? 28 : isHovered ? 24 : 16,
               boxSizing: 'border-box',
               pointerEvents: 'auto',
             }}
           >
             {/* Field Header Badge for View (Filler) Mode */}
-            {!isSignature ? (
+            {shouldShowTag && (!isSignature ? (
+              components?.FieldTag ? (
+                <div
+                  className="tspdf-field-tag"
+                  style={{
+                    position: 'absolute',
+                    ...tagPositionStyle,
+                    left: '0px',
+                    pointerEvents: 'none',
+                    zIndex: 25,
+                  }}
+                >
+                  <components.FieldTag
+                    field={field}
+                    role={role}
+                    isSigned={isSigned}
+                    isLocked={isReadOnly}
+                    isHovered={isHovered}
+                    isActive={isActive}
+                    options={options}
+                  />
+                </div>
+              ) : (
               <div
+                className="tspdf-field-tag"
                 style={{
                   position: 'absolute',
-                  top: rot.y * scale < 22 ? `${rot.height * scale + 2}px` : '-19px',
+                  ...tagPositionStyle,
                   left: '0px',
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -865,27 +1005,27 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                   backgroundColor: '#ffffff',
                   color: isAssignedToOther ? '#64748b' : fieldColor,
                   border: `1px solid ${isAssignedToOther ? '#cbd5e1' : `${fieldColor}99`}`,
-                  fontSize: `${Math.max(8.5, 9.5 * scale)}px`,
-                  padding: '1px 6px',
+                  fontSize: `${cappedTagFontPx}px`,
+                  padding: tagMode === 'compact' ? '0px 4px' : '1px 6px',
                   borderRadius: '3px',
                   pointerEvents: 'none',
                   zIndex: 25,
                   boxShadow: '0 1px 2px rgba(0,0,0,0.08)',
-                  lineHeight: 1.3,
+                  lineHeight: 1.25,
                   whiteSpace: 'nowrap',
-                  maxWidth: `${Math.max(220, rot.width * scale * 1.5)}px`,
+                  maxWidth: `${Math.max(140, Math.min(280, rot.width * scale * 1.5))}px`,
                 }}
               >
                 {isAssignedToOther && options.otherRoleFieldsMode !== 'view-only' && (
                   <Lock size={10} style={{ flexShrink: 0, color: '#64748b' }} />
                 )}
 
-                {showFlowOrder && field.flowOrder !== undefined && (
+                {tagMode !== 'compact' && showFlowOrder && field.flowOrder !== undefined && (
                   <span
                     style={{
                       backgroundColor: isAssignedToOther ? '#94a3b8' : fieldColor,
                       color: '#ffffff',
-                      fontSize: `${Math.max(7.5, 8.5 * scale)}px`,
+                      fontSize: `${Math.min(10, Math.max(7.5, 8.5 * scale))}px`,
                       fontWeight: 700,
                       padding: '0 4px',
                       borderRadius: '8px',
@@ -914,7 +1054,7 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                 </span>
 
                 {/* Role Badge */}
-                {role ? (
+                {tagMode !== 'compact' && (role ? (
                   <span
                     style={{
                       display: 'inline-flex',
@@ -922,7 +1062,7 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                       gap: '3px',
                       backgroundColor: `${fieldColor}18`,
                       color: fieldColor,
-                      fontSize: `${Math.max(7.5, 8.5 * scale)}px`,
+                      fontSize: `${Math.min(9.5, Math.max(7.5, 8.5 * scale))}px`,
                       fontWeight: 600,
                       padding: '0 4px',
                       borderRadius: '10px',
@@ -939,7 +1079,7 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                     style={{
                       backgroundColor: '#f1f5f9',
                       color: '#64748b',
-                      fontSize: `${Math.max(7.5, 8.5 * scale)}px`,
+                      fontSize: `${Math.min(9.5, Math.max(7.5, 8.5 * scale))}px`,
                       fontWeight: 500,
                       padding: '0 3px',
                       borderRadius: '3px',
@@ -948,16 +1088,40 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                     }}
                     title="Anyone can fill this field"
                   >
-                    Anyone
+                    {labels.anyone}
                   </span>
-                )}
+                ))}
               </div>
+              )
             ) : (
               /* Signature Flag Tag with arrow pointing directly into signature box */
+              components?.FieldTag ? (
+                <div
+                  className="tspdf-field-tag"
+                  style={{
+                    position: 'absolute',
+                    ...tagPositionStyle,
+                    left: '0px',
+                    pointerEvents: 'none',
+                    zIndex: 26,
+                  }}
+                >
+                  <components.FieldTag
+                    field={field}
+                    role={role}
+                    isSigned={isSigned}
+                    isLocked={isReadOnly}
+                    isHovered={isHovered}
+                    isActive={isActive}
+                    options={options}
+                  />
+                </div>
+              ) : (
               <div
+                className="tspdf-field-tag"
                 style={{
                   position: 'absolute',
-                  top: rot.y * scale < 22 ? `${rot.height * scale + 2}px` : '-20px',
+                  ...tagPositionStyle,
                   left: '0px',
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -971,25 +1135,25 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                   style={{
                     backgroundColor: isSigned ? '#16a34a' : isAssignedToOther ? '#64748b' : fieldColor,
                     color: '#ffffff',
-                    fontSize: `${Math.max(9, 9.5 * scale)}px`,
+                    fontSize: `${cappedTagFontPx}px`,
                     fontWeight: 700,
-                    padding: '2px 7px',
+                    padding: tagMode === 'compact' ? '1px 5px' : '2px 7px',
                     borderRadius: '3px 0 0 0',
                     display: 'flex',
                     alignItems: 'center',
                     gap: '4px',
                     letterSpacing: '0.3px',
                     lineHeight: 1.2,
-                    maxWidth: `${Math.max(220, rot.width * scale * 1.5)}px`,
+                    maxWidth: `${Math.max(140, Math.min(280, rot.width * scale * 1.5))}px`,
                   }}
                 >
                   {isAssignedToOther && options.otherRoleFieldsMode !== 'view-only' && <Lock size={10} style={{ flexShrink: 0 }} />}
-                  {showFlowOrder && field.flowOrder !== undefined && (
+                  {tagMode !== 'compact' && showFlowOrder && field.flowOrder !== undefined && (
                     <span
                       style={{
                         backgroundColor: 'rgba(255, 255, 255, 0.25)',
                         color: '#ffffff',
-                        fontSize: `${Math.max(7.5, 8.5 * scale)}px`,
+                        fontSize: `${Math.min(10, Math.max(7.5, 8.5 * scale))}px`,
                         fontWeight: 800,
                         padding: '0 4px',
                         borderRadius: '6px',
@@ -1006,14 +1170,14 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                     <>
                       <Check size={11} strokeWidth={3} style={{ flexShrink: 0 }} />
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        SIGNED{field.label ? `: ${field.label}` : ''}
+                        {labels.signed}{field.label ? `: ${field.label}` : ''}
                       </span>
                     </>
                   ) : (
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      ✍️ {field.signTagText || (field.type === 'digital_signature' ? 'DIGITAL SIGN' : 'SIGN HERE')}
-                      {field.label && field.label !== field.signTagText ? ` · ${field.label}` : ''}
-                      {role ? ` (${role.name})` : ''}
+                      ✍️ {field.signTagText || (field.type === 'digital_signature' ? labels.digitalSign : labels.signHere)}
+                      {tagMode !== 'compact' && field.label && field.label !== field.signTagText ? ` · ${field.label}` : ''}
+                      {tagMode !== 'compact' && role ? ` (${role.name})` : ''}
                       {field.required && <span style={{ color: '#fca5a5' }}> *</span>}
                     </span>
                   )}
@@ -1029,10 +1193,11 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                   }}
                 />
               </div>
-            )}
+              )
+            ))}
 
             {/* Page Margin Sticky / Index Flag for Signature — only for current role's fields */}
-            {isSignature && activeTab === 'View' && options.showSignatureFlags !== false && (!currentRoleId || !field.roleId || field.roleId === currentRoleId) && (
+            {!readonlyForms && isSignature && activeTab === 'View' && options.showSignatureFlags !== false && (!currentRoleId || !field.roleId || field.roleId === currentRoleId) && (
               <div
                 className="tspdf-page-sticky-flag"
                 onClick={(e) => {
@@ -1094,8 +1259,8 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                 disabled={isReadOnly}
                 value={fieldValue}
                 placeholder={field.placeholder || field.label || ''}
-                title={isAssignedToOther ? `Locked: Belongs to ${role?.name || 'another role'}` : role ? `Role: ${role.name}` : undefined}
-                onChange={(e) => formManager.setValue(field.name, e.target.value)}
+                title={resolvedTitle}
+                onChange={(e) => formManager.setValue(field.name, e.target.value, { source: 'user' })}
                 onFocus={handleFocus}
                 onKeyDown={handleInputKeyDown}
                 style={{
@@ -1112,8 +1277,8 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                 disabled={isReadOnly}
                 value={fieldValue}
                 placeholder={field.placeholder || field.label || ''}
-                title={isAssignedToOther ? `Locked: Belongs to ${role?.name || 'another role'}` : role ? `Role: ${role.name}` : undefined}
-                onChange={(e) => formManager.setValue(field.name, e.target.value)}
+                title={resolvedTitle}
+                onChange={(e) => formManager.setValue(field.name, e.target.value, { source: 'user' })}
                 onFocus={handleFocus}
                 onKeyDown={handleInputKeyDown}
                 style={{
@@ -1124,23 +1289,65 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
               />
             )}
 
-            {/* Date and Time Picker */}
-            {field.type === 'datetime' && (
-              <input
-                id={`tspdf-field-${field.id}`}
-                type={field.dateFormat === 'date' ? 'date' : field.dateFormat === 'time' ? 'time' : 'datetime-local'}
-                disabled={isReadOnly}
-                value={fieldValue}
-                title={isAssignedToOther ? `Locked: Belongs to ${role?.name || 'another role'}` : role ? `Role: ${role.name}` : undefined}
-                onChange={(e) => formManager.setValue(field.name, e.target.value)}
-                onFocus={handleFocus}
-                onKeyDown={handleInputKeyDown}
-                style={{
-                  ...baseInputStyle,
-                  padding: `${2 * scale}px ${6 * scale}px`,
-                }}
-              />
-            )}
+            {/* Date and Time Picker (normalizes ISO strings & supports display formatting when blurred) */}
+            {field.type === 'datetime' && (() => {
+              const normalizedDateVal = normalizeDateTimeValue(fieldValue, field.dateFormat);
+              const dateDisplayFmt = options.dateDisplayFormat;
+              const formattedDateDisplay = dateDisplayFmt
+                ? formatDateTimeDisplay(fieldValue, field.dateFormat, dateDisplayFmt)
+                : '';
+              const showFormattedOverlay = Boolean(
+                formattedDateDisplay && (isReadOnly || focusedDateFieldId !== field.id)
+              );
+
+              if (showFormattedOverlay) {
+                return (
+                  <input
+                    id={`tspdf-field-${field.id}`}
+                    type="text"
+                    readOnly
+                    disabled={isReadOnly}
+                    value={formattedDateDisplay}
+                    placeholder={field.placeholder || field.label || ''}
+                    title={resolvedTitle}
+                    onFocus={() => {
+                      handleFocus();
+                      if (!isReadOnly) setFocusedDateFieldId(field.id);
+                    }}
+                    onClick={() => {
+                      if (!isReadOnly) setFocusedDateFieldId(field.id);
+                    }}
+                    onKeyDown={handleInputKeyDown}
+                    style={{
+                      ...baseInputStyle,
+                      padding: `${2 * scale}px ${6 * scale}px`,
+                    }}
+                  />
+                );
+              }
+
+              return (
+                <input
+                  id={`tspdf-field-${field.id}`}
+                  type={field.dateFormat === 'date' ? 'date' : field.dateFormat === 'time' ? 'time' : 'datetime-local'}
+                  disabled={isReadOnly}
+                  autoFocus={focusedDateFieldId === field.id}
+                  value={normalizedDateVal ?? ''}
+                  title={resolvedTitle}
+                  onChange={(e) => formManager.setValue(field.name, e.target.value, { source: 'user' })}
+                  onFocus={() => {
+                    handleFocus();
+                    setFocusedDateFieldId(field.id);
+                  }}
+                  onBlur={() => setFocusedDateFieldId((prev) => (prev === field.id ? null : prev))}
+                  onKeyDown={handleInputKeyDown}
+                  style={{
+                    ...baseInputStyle,
+                    padding: `${2 * scale}px ${6 * scale}px`,
+                  }}
+                />
+              );
+            })()}
 
             {/* Check List (Multi-item list with checkboxes) */}
             {field.type === 'checklist' && (
@@ -1149,7 +1356,7 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                 tabIndex={isReadOnly ? -1 : 0}
                 onFocus={handleFocus}
                 onKeyDown={handleInputKeyDown}
-                title={isAssignedToOther ? `Locked: Belongs to ${role?.name || 'another role'}` : role ? `Role: ${role.name}` : undefined}
+                title={resolvedTitle}
                 style={{
                   ...baseInputStyle,
                   padding: `${4 * scale}px ${6 * scale}px`,
@@ -1184,9 +1391,9 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                         checked={isChecked}
                         onChange={(e) => {
                           if (e.target.checked) {
-                            formManager.setValue(field.name, [...currentCheckedList, opt]);
+                            formManager.setValue(field.name, [...currentCheckedList, opt], { source: 'user' });
                           } else {
-                            formManager.setValue(field.name, currentCheckedList.filter((item) => item !== opt));
+                            formManager.setValue(field.name, currentCheckedList.filter((item) => item !== opt), { source: 'user' });
                           }
                         }}
                         style={{
@@ -1201,41 +1408,45 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
               </div>
             )}
 
-            {/* Single Checkbox */}
-            {field.type === 'checkbox' && (
-              <div
-                id={`tspdf-field-${field.id}`}
-                tabIndex={isReadOnly ? -1 : 0}
-                onFocus={handleFocus}
-                onKeyDown={handleInputKeyDown}
-                title={isAssignedToOther ? `Locked: Belongs to ${role?.name || 'another role'}` : role ? `Role: ${role.name}` : undefined}
-                style={{
-                  ...baseInputStyle,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: isReadOnly ? 'not-allowed' : 'pointer',
-                }}
-                onClick={() => {
-                  if (!isReadOnly) {
-                    formManager.setValue(field.name, !fieldValue);
-                  }
-                }}
-              >
-                <input
-                  type="checkbox"
-                  disabled={isReadOnly}
-                  checked={Boolean(fieldValue)}
-                  onChange={(e) => formManager.setValue(field.name, e.target.checked)}
+            {/* Single Checkbox (normalized boolean: "Off" / "false" / "0" -> false) */}
+            {field.type === 'checkbox' && (() => {
+              const isChecked = normalizeCheckboxValue(fieldValue);
+              return (
+                <div
+                  id={`tspdf-field-${field.id}`}
+                  tabIndex={isReadOnly ? -1 : 0}
+                  onFocus={handleFocus}
+                  onKeyDown={handleInputKeyDown}
+                  title={resolvedTitle}
                   style={{
-                    width: '75%',
-                    height: '75%',
+                    ...baseInputStyle,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
                     cursor: isReadOnly ? 'not-allowed' : 'pointer',
-                    accentColor: fieldColor,
                   }}
-                />
-              </div>
-            )}
+                  onClick={() => {
+                    if (!isReadOnly) {
+                      formManager.setValue(field.name, !isChecked, { source: 'user' });
+                    }
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    disabled={isReadOnly}
+                    checked={isChecked}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => formManager.setValue(field.name, e.target.checked, { source: 'user' })}
+                    style={{
+                      width: '75%',
+                      height: '75%',
+                      cursor: isReadOnly ? 'not-allowed' : 'pointer',
+                      accentColor: fieldColor,
+                    }}
+                  />
+                </div>
+              );
+            })()}
 
             {/* Dropdown Select */}
             {field.type === 'dropdown' && (
@@ -1243,8 +1454,8 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                 id={`tspdf-field-${field.id}`}
                 disabled={isReadOnly}
                 value={fieldValue}
-                title={isAssignedToOther ? `Locked: Belongs to ${role?.name || 'another role'}` : role ? `Role: ${role.name}` : undefined}
-                onChange={(e) => formManager.setValue(field.name, e.target.value)}
+                title={resolvedTitle}
+                onChange={(e) => formManager.setValue(field.name, e.target.value, { source: 'user' })}
                 onFocus={handleFocus}
                 onKeyDown={handleInputKeyDown}
                 style={{
@@ -1269,6 +1480,7 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                 tabIndex={isReadOnly ? -1 : 0}
                 onFocus={handleFocus}
                 onKeyDown={handleInputKeyDown}
+                title={resolvedTitle}
                 style={{
                   ...baseInputStyle,
                   padding: `${4 * scale}px ${6 * scale}px`,
@@ -1298,7 +1510,7 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                       name={`radio-${field.name}`}
                       disabled={isReadOnly}
                       checked={fieldValue === opt}
-                      onChange={() => formManager.setValue(field.name, opt)}
+                      onChange={() => formManager.setValue(field.name, opt, { source: 'user' })}
                       style={{
                         cursor: isReadOnly ? 'not-allowed' : 'pointer',
                         accentColor: fieldColor,
@@ -1347,7 +1559,7 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                   overflow: 'hidden',
                   userSelect: 'none',
                 }}
-                title={isReadOnly ? 'Field is locked' : isSigned ? 'Click to view or change signature' : 'Click to sign'}
+                title={isReadOnly ? lockedTitle : isSigned ? 'Click to view or change signature' : 'Click to sign'}
               >
                 {isSigned && sigVal ? (
                   /* SIGNED STATE */
@@ -1519,30 +1731,72 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                 )}
               </div>
             )}
+
+            {/* Locked-field click overlay so disabled HTML inputs still emit lockedFieldClicked (#14) */}
+            {isReadOnly && (
+              <div
+                data-tspdf-locked-overlay=""
+                title={lockedTitle}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  formManager.emitLockedFieldClicked({
+                    fieldId: field.id,
+                    fieldName: field.name,
+                    type: field.type,
+                    reason: lockReason,
+                    lockedReason: field.lockedReason,
+                  });
+                }}
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  cursor: 'not-allowed',
+                  backgroundColor: 'transparent',
+                  zIndex: 20,
+                }}
+              />
+            )}
           </div>
         );
-      })}
+      });
+      })()}
 
       {/* Field Properties Configuration Modal */}
       {editingField && (
-        <div style={{ pointerEvents: 'auto' }}>
-          <FormFieldEditorModal
-            field={editingField}
-            roles={roles}
-            existingFields={fields}
-            onAddRole={(newRole) => formManager.addRole(newRole)}
-            onSave={(updates) => {
-              formManager.updateField(editingField.id, updates);
-              setEditingField(null);
-            }}
-            onClose={() => setEditingField(null)}
-          />
-        </div>
+        <FormFieldEditorModal
+          field={editingField}
+          roles={roles}
+          existingFields={formManager.getFields()}
+          allowRoleCreation={options.allowRoleCreation !== false}
+          borderColorFromRole={options.borderColorFromRole}
+          onAddRole={(newRole) => formManager.addRole(newRole)}
+          onSave={(updates) => {
+            formManager.updateField(editingField.id, updates);
+            setEditingField(null);
+          }}
+          onClose={() => setEditingField(null)}
+        />
       )}
 
       {/* Signature Capture Modal */}
       {signingField && (
-        <div style={{ pointerEvents: 'auto' }}>
+        components?.SignatureDialog ? (
+          <components.SignatureDialog
+            field={signingField}
+            role={roles.find((r) => r.id === signingField.roleId)}
+            currentValue={values[signingField.name]}
+            defaultSignerName={formManager.getEffectiveSignerName() || ''}
+            onSave={(val) => {
+              formManager.setValue(signingField.name, val, { source: 'user' });
+              setSigningField(null);
+            }}
+            onClear={() => {
+              formManager.setValue(signingField.name, null, { source: 'user' });
+              setSigningField(null);
+            }}
+            onClose={() => setSigningField(null)}
+          />
+        ) : (
           <FormSignatureModal
             field={signingField}
             role={roles.find((r) => r.id === signingField.roleId)}
@@ -1551,16 +1805,16 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
             adoptedSignature={formManager.getAdoptedSignature()}
             defaultSignerName={formManager.getEffectiveSignerName() || ''}
             onSave={(val) => {
-              formManager.setValue(signingField.name, val);
+              formManager.setValue(signingField.name, val, { source: 'user' });
               setSigningField(null);
             }}
             onClear={() => {
-              formManager.setValue(signingField.name, null);
+              formManager.setValue(signingField.name, null, { source: 'user' });
               setSigningField(null);
             }}
             onClose={() => setSigningField(null)}
           />
-        </div>
+        )
       )}
     </div>
   );

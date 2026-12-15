@@ -68,8 +68,12 @@ export interface FormField {
   options?: string[];
   /** Date/time picker format mode */
   dateFormat?: DateTimeFormat;
+  /** Display/export format for datetime fields (e.g. 'DD/MM/YYYY', 'MM/DD/YYYY', 'DD MMM YYYY') */
+  dateDisplayFormat?: string;
   /** Whether the field is locked against user input in filler mode */
   readOnly?: boolean;
+  /** Optional host explanation shown as a tooltip when clicking/hovering a locked field */
+  lockedReason?: string;
   /** Foreground text color (hex or CSS color string, e.g. '#0f172a') */
   textColor?: string;
   /** Background fill color (hex, rgba, or 'transparent') */
@@ -82,8 +86,8 @@ export interface FormField {
   borderRadius?: number;
   /** Font family for inputs, labels and choices (e.g. 'sans-serif', 'serif', 'monospace', 'cursive') */
   fontFamily?: string;
-  /** Base font size in unscaled points (e.g. 10, 12, 14, 16, 18, 20) */
-  fontSize?: number;
+  /** Base font size in unscaled points (e.g. 10, 12, 13, 14, 16) or 'auto' to fit the field box */
+  fontSize?: number | 'auto';
   /** Font weight */
   fontWeight?: 'normal' | 'bold';
   /** Font style */
@@ -153,6 +157,23 @@ export interface FormFieldUpdatedEvent {
   changes: Partial<FormField>;
 }
 
+export interface LockedFieldClickedEvent {
+  fieldId: string;
+  fieldName: string;
+  type: FormFieldType;
+  reason: 'readOnly' | 'role' | 'permissions';
+  lockedReason?: string;
+}
+
+/**
+ * Form field values keyed by `FormField.name`.
+ * Expected value shapes by field type:
+ * - `text` | `textbox` | `textarea` | `dropdown` | `radio`: `string`
+ * - `datetime`: canonical `YYYY-MM-DD` / `HH:mm` / `YYYY-MM-DDTHH:mm` (or `DD/MM/YYYY`, `MM/DD/YYYY` normalized on `setValue`)
+ * - `checkbox`: `boolean` (`"Off"`, `"No"`, `"false"`, `"0"`, `""` normalize to `false`; `"Yes"`, `"On"`, `"true"`, `"1"` normalize to `true`)
+ * - `checklist`: `string[]` (selected option strings)
+ * - `signature` | `digital_signature`: `FormSignatureValue` (or PNG/JPEG image data URL string)
+ */
 export type FormDataRecord = Record<string, any>;
 
 export interface FormValidationResult {
@@ -262,4 +283,34 @@ export interface FormFeatureOptions {
    * - string: role ID that unassigned fields belong to
    */
   unassignedFieldsRole?: 'all' | 'none' | string;
+
+  /** Allow creating new roles inside the Field Properties dialog (default: true). */
+  allowRoleCreation?: boolean;
+
+  /** Keep the selected field creation tool active after drawing a field in Forms designer (default: false). */
+  stickyFieldTools?: boolean;
+
+  /** Controls which badges/parts render inside each field box in the Forms designer. Default: `['name', 'party', 'type', 'flowOrder']`. */
+  fieldLabels?: Array<'name' | 'party' | 'type' | 'flowOrder'>;
+
+  /** Minimum width/height (in PDF page points) shared by drawing and resizing in Forms designer. Default `{ width: 12, height: 8 }`. */
+  minFieldSize?: { width: number; height: number };
+
+  /** Controls the tag rendered above fields in Fill/View mode: `'full'` (default), `'compact'`, `'hover'`, or `'none'`. */
+  fieldTags?: 'full' | 'compact' | 'none' | 'hover';
+
+  /** Show field tags in Fill/View mode only when hovering or focusing the field (default: false). */
+  showFieldTagsOnHover?: boolean;
+
+  /** When true, fields assigned to a role always use the role color as border color in Fill/View mode. */
+  borderColorFromRole?: boolean;
+
+  /** Default border width (in px) used for form fields when not explicitly customized per field. */
+  fieldBorderWidth?: number;
+
+  /** Default font size in points (or `'auto'`) applied to newly created and unstyled fields. */
+  defaultFontSize?: number | 'auto';
+
+  /** Default display & export format for datetime fields (e.g. `'DD/MM/YYYY'`, `'MM/DD/YYYY'`, `'DD MMM YYYY'`). */
+  dateDisplayFormat?: string;
 }

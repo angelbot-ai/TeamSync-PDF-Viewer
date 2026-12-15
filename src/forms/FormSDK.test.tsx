@@ -15,7 +15,7 @@ import { FormFillerActions } from '../components/FormFillerActions';
 import { SignatureIndexFlags } from '../components/SignatureIndexFlags';
 import { FormFieldLayer } from '../components/FormFieldLayer';
 import { FormSignatureModal } from '../components/FormSignatureModal';
-import type { FormField, FormRole, FormFeatureOptions } from './types';
+import type { FormField, FormRole } from './types';
 import type { ViewerUser } from '../core/types';
 
 // @ts-ignore

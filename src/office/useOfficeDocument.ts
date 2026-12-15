@@ -9,7 +9,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { isOfficeDocument, getOfficeFileType, getOfficeDocumentInfo } from './officeDetector';
-import { convertOfficeDocument, getCachedOfficePdf } from './officeConverter';
+import { convertOfficeDocument } from './officeConverter';
 import type { OfficeConverterConfig, OfficeFileType, OfficeDocumentInfo } from './types';
 
 export interface UseOfficeDocumentOptions {
@@ -65,7 +65,9 @@ export function useOfficeDocument(
 ): UseOfficeDocumentResult {
   const { autoConvert = true } = options;
   const optionsRef = useRef(options);
-  optionsRef.current = options;
+  useEffect(() => {
+    optionsRef.current = options;
+  }, [options]);
 
   const [isConverting, setIsConverting] = useState<boolean>(false);
   const [pdfUrl, setPdfUrl] = useState<string | null>(() => {
@@ -147,7 +149,14 @@ export function useOfficeDocument(
 
   useEffect(() => {
     if (autoConvert && fileOrUrl) {
-      runConversion();
+      let cancelled = false;
+      Promise.resolve().then(() => {
+        if (!cancelled) void runConversion();
+      });
+      return () => {
+        cancelled = true;
+        cleanupUrl();
+      };
     }
     return () => {
       cleanupUrl();

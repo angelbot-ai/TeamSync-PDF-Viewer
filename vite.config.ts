@@ -147,6 +147,7 @@ export default defineConfig({
         'react-dom/client',
         'react/jsx-runtime',
         'pdf-lib',
+        'fontkit',
         'lucide-react',
         // pdfjs-dist JS stays external; its stylesheet (pdf_viewer.css) is bundled into dist/style.css.
         /^pdfjs-dist(?!.*\.css$)(\/.*)?$/,

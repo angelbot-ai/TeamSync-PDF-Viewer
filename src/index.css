@@ -12,6 +12,12 @@
   --text-muted: #666666;
   --active-tab-border: #007bff;
   --hover-bg: #f0f0f0;
+  --modal-bg: #ffffff;
+  --modal-header-bg: #f8fafc;
+  --input-bg: #ffffff;
+  --input-text: #0f172a;
+  --input-border: #cbd5e1;
+  --focus-ring: 0 0 0 2px rgba(37, 99, 235, 0.25);
 
   position: relative;
   display: flex;
@@ -22,11 +28,65 @@
   overflow: hidden;
   box-sizing: border-box;
   outline: none;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: var(--font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif);
   font-size: 14px;
   line-height: normal;
   color: var(--text-color);
   background-color: var(--bg-color);
+  color-scheme: light;
+}
+
+.tspdf-root[data-color-scheme="dark"] {
+  --primary: #3b82f6;
+  --bg-color: #111827;
+  --toolbar-bg: #1f2937;
+  --border-color: #374151;
+  --text-color: #f3f4f6;
+  --text-muted: #9ca3af;
+  --active-tab-border: #60a5fa;
+  --hover-bg: #374151;
+  --focus-ring: 0 0 0 2px rgba(96, 165, 250, 0.35);
+  color-scheme: dark;
+}
+
+.tspdf-root.tspdf-portal-host {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  background-color: transparent;
+  pointer-events: none;
+  z-index: 9999;
+}
+
+.tspdf-root.tspdf-portal-host > * {
+  pointer-events: auto;
+}
+
+.tspdf-root .tspdf-modal input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+.tspdf-root .tspdf-modal select,
+.tspdf-root .tspdf-modal textarea {
+  color: var(--input-text, #0f172a);
+  background-color: var(--input-bg, #ffffff);
+  border-color: var(--input-border, #cbd5e1);
+  color-scheme: light;
+}
+
+.tspdf-root .tspdf-modal input:focus-visible,
+.tspdf-root .tspdf-modal select:focus-visible,
+.tspdf-root .tspdf-modal textarea:focus-visible,
+.tspdf-root .tspdf-modal button:focus-visible {
+  outline: 2px solid var(--primary, #2563eb);
+  outline-offset: 1px;
+}
+
+.tspdf-root .tspdf-header,
+.tspdf-root .tspdf-subtoolbar,
+.tspdf-root .tspdf-filler-bar {
+  background-color: var(--toolbar-bg);
+  color: var(--text-color);
+  border-color: var(--border-color);
 }
 
 .tspdf-root *,

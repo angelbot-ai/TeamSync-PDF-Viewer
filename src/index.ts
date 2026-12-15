@@ -26,8 +26,9 @@ export { FetchRangeTransport, prepareDocumentLoading } from './core/fetchRangeTr
 export type { RangeTransportFetchOptions, PreparedDocSource } from './core/fetchRangeTransport';
 export { ViewerBus } from './core/eventBus';
 export type { BusListener } from './core/eventBus';
-export { buildPdfBytes, MAX_EXPORT_BYTES } from './core/export';
-export type { ExportInput, ExportOptions } from './core/export';
+export { buildPdfBytes, buildPdfBytesWithReport, MAX_EXPORT_BYTES } from './core/export';
+export type { ExportInput, ExportOptions, ExportWarning, ExportReport, FieldRename } from './core/export';
+export type { ExportFontConfig } from './core/exportFonts';
 export type {
   WebViewerOptions,
   Redaction,
@@ -41,6 +42,22 @@ export type {
   ToolMode,
   LinkClickEvent,
 } from './core/types';
+export {
+  ViewerCustomizationContext,
+  useViewerCustomization,
+  DEFAULT_LABELS_EN,
+  DEFAULT_LABELS_HI,
+  type ViewerTheme,
+  type ViewerColorScheme,
+  type ViewerLabels,
+  type ViewerTabName,
+  type AnnotationToolName,
+  type HeaderButtonKey,
+  type SignatureDialogSlotProps,
+  type FieldTagSlotProps,
+  type PageBarSlotProps,
+  type ViewerComponentSlots,
+} from './core/customization';
 export { parseLinkTarget, isDocumentUrl } from './utils/linkUtils';
 export type { ParsedLinkTarget } from './utils/linkUtils';
 export { copyTextToClipboard } from './utils/clipboardUtils';
@@ -109,6 +126,8 @@ export { FormManager, DEFAULT_FORM_OPTIONS, DEFAULT_ROLES } from './forms/FormMa
 export type { FormFieldsChangeEvent, FormFieldsChangeListener, FormDataChangeListener } from './forms/FormManager';
 export { extractAcroFormFields, type AcroFormIngestionOptions } from './forms/acroFormIngestion';
 export { parseXfdfFormFields } from './annotations/xfdf';
+export { normalizeCheckboxValue } from './forms/valueUtils';
+export { normalizeDateTimeValue, formatDateTimeDisplay } from './forms/dateUtils';
 export type {
   FormField,
   FormFieldType,
@@ -120,6 +139,7 @@ export type {
   FormValidationResult,
   FormToolType,
   FormFeatureOptions,
+  LockedFieldClickedEvent,
   FormFieldValueChangedEvent,
   FormSignatureAppliedEvent,
   FormSignatureClearedEvent,

@@ -89,7 +89,7 @@ if (rootElement) {
 
     // SEC-04: Safeguard regex strings against ReDoS before instantiating RegExp
     const MAX_REGEX_LEN = 250;
-    const NESTED_QUANTIFIER_PATTERN = /\([^\)]*(\+|\*|\{[0-9]+,\})[^\)]*\)\s*(\+|\*|\{[0-9]+,\})/;
+    const NESTED_QUANTIFIER_PATTERN = /\([^)]*(\+|\*|\{[0-9]+,\})[^)]*\)\s*(\+|\*|\{[0-9]+,\})/;
 
     window.addEventListener('message', (event) => {
       if (event.data?.type !== 'INIT') return;

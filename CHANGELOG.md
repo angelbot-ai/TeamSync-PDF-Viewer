@@ -2,6 +2,32 @@
 
 All notable changes to `teamsync-pdf-viewer` are documented here.
 
+## [2.6.0] — 2026-12-16
+
+### Form Engine, Export Integrity & Customizability Release
+
+#### PDF Export & AcroForm Handling
+- **Full Field Editing & Export Alignment (`buildPdfBytes`, `buildPdfBytesWithReport`, `getFileDataWithReport`)**:
+  - Updated `buildPdfBytes()` to read and export field values using consistent key lookup (`field.id` vs `field.name`), normalize date/time formats, export digital signature appearances and radio/checkbox/dropdown states reliably, and report non-fatal warnings and field renames via `buildPdfBytesWithReport()` and `getFileDataWithReport()`.
+  - Added Unicode/custom font embedding support via `exportFonts` (`ExportFontConfig`) with graceful fallback when standard fonts encounter unsupported glyphs.
+  - Applied explicit `formMode === 'readonly'` enforcement so read-only fields cannot be edited in the UI, form filler, or programmatic form actions.
+- **Ingestion & Lifecycle Controls (`ingestPdfFields`, `renderPdfFormFields`, `whenReady`)**:
+  - Added `ingestPdfFields` and `renderPdfFormFields` options to control whether existing PDF AcroForm fields are ingested into `FormManager` or rendered in the interactive overlay.
+  - Added `FormManager.whenReady()` and `formFieldsReady` / `fieldsRenamed` / `lockedFieldClicked` viewer events, plus `FormManager.exportPdf()` with host filename and flattening support.
+
+#### Annotations, Rendering & UI Polish
+- **Annotation & Viewport Fixes**:
+  - Fixed rotated page pointer coordinate transforms and `PageRenderer` redraw/sharpness behavior.
+  - Updated `AnnotationManager` XFDF/undo state synchronization, selection outlines, and text selection/copy shortcuts.
+  - Preserved thumbnail scroll/lazy rendering stability in `LeftSidebar`, modal portal mounting via `ViewerModalPortal`, and full-screen/responsive toolbar sizing in `Header`, `DocumentViewer`, `FormsToolbar`, `FormFillerActions`, and `FormFieldLayer`.
+
+#### Theming, i18n & Host Customization
+- **Configurable UI Surfaces (`tabs`, `annotationTools`, `formTools`, `headerButtons`)**:
+  - Added `tabs`, `annotationTools`, `formTools`, `headerButtons`, and runtime APIs (`UI.setVisibleTabs()`, `UI.disableTools()`, `UI.enableTools()`, `UI.setTheme()`).
+  - Added `ViewerTheme`, `ViewerColorScheme` (`light`, `dark`, `auto`), built-in English (`DEFAULT_LABELS_EN`) and Hindi (`DEFAULT_LABELS_HI`) label sets (`locale`, `labels`), and custom component slot overrides (`components`).
+- **Code Quality & Packaging**:
+  - Converted `createWebViewer` to a pure TypeScript module ([createWebViewer.ts](src/core/createWebViewer.ts)) and resolved all `oxlint` warnings and React Compiler lint rules (`0` warnings, `0` errors).
+
 ## [2.5.0] — 2026-12-09
 
 ### Static Form Mode (`formMode`)

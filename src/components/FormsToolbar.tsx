@@ -27,6 +27,7 @@ import {
 import type { FormToolType, FormRole } from '../forms/types';
 import type { FormManager } from '../forms/FormManager';
 import { FormUsersModal } from './FormUsersModal';
+import { useViewerCustomization } from '../core/customization';
 
 interface FormsToolbarProps {
   activeTool: FormToolType;
@@ -37,6 +38,8 @@ interface FormsToolbarProps {
   setShowFlowOrder?: (show: boolean) => void;
   selectedRoleFilter?: string | null;
   setSelectedRoleFilter?: (id: string | null) => void;
+  formTools?: FormToolType[];
+  disabledTools?: Set<string>;
 }
 
 export const FormsToolbar: React.FC<FormsToolbarProps> = ({
@@ -48,7 +51,12 @@ export const FormsToolbar: React.FC<FormsToolbarProps> = ({
   setShowFlowOrder,
   selectedRoleFilter = null,
   setSelectedRoleFilter,
+  formTools,
+  disabledTools,
 }) => {
+  const { labels } = useViewerCustomization();
+  const isToolVisible = (tool: NonNullable<FormToolType>) => !formTools || formTools.includes(tool);
+  const isToolDisabled = (tool: string) => Boolean(disabledTools?.has(tool));
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isUsersModalOpen, setIsUsersModalOpen] = useState(false);
   const [roles, setRoles] = useState<FormRole[]>(() => formManager.getRoles());
@@ -94,12 +102,13 @@ export const FormsToolbar: React.FC<FormsToolbarProps> = ({
 
   return (
     <div
+      className="tspdf-subtoolbar"
       style={{
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
         padding: '0 12px',
-        backgroundColor: '#ffffff',
+        backgroundColor: 'var(--toolbar-bg, #ffffff)',
         borderBottom: '1px solid var(--border-color, #e5e7eb)',
         height: '42px',
         userSelect: 'none',
@@ -125,64 +134,91 @@ export const FormsToolbar: React.FC<FormsToolbarProps> = ({
         <div style={{ width: '1px', height: '20px', backgroundColor: '#e5e7eb', margin: '0 6px' }} />
 
         {/* Selection tool */}
-        <ToolButton
-          icon={<MousePointer size={16} />}
-          label="Select & Move Field"
-          active={activeTool === 'select' || activeTool === null}
-          onClick={() => setActiveTool('select')}
-        />
+        {isToolVisible('select') && (
+          <ToolButton
+            icon={<MousePointer size={16} />}
+            label={labels.selectAndMove}
+            active={activeTool === 'select' || activeTool === null}
+            disabled={isToolDisabled('select')}
+            onClick={() => setActiveTool('select')}
+          />
+        )}
 
         <div style={{ width: '1px', height: '20px', backgroundColor: '#e5e7eb', margin: '0 6px' }} />
 
         {/* Form Field Creation Tools */}
-        <ToolButton
-          icon={<Type size={16} />}
-          label="Textbox"
-          active={activeTool === 'textbox'}
-          onClick={() => setActiveTool('textbox')}
-        />
-        <ToolButton
-          icon={<AlignLeft size={16} />}
-          label="Text Area"
-          active={activeTool === 'textarea'}
-          onClick={() => setActiveTool('textarea')}
-        />
-        <ToolButton
-          icon={<Calendar size={16} />}
-          label="Date & Time Picker"
-          active={activeTool === 'datetime'}
-          onClick={() => setActiveTool('datetime')}
-        />
-        <ToolButton
-          icon={<ListChecks size={16} />}
-          label="Check List"
-          active={activeTool === 'checklist'}
-          onClick={() => setActiveTool('checklist')}
-        />
-        <ToolButton
-          icon={<ChevronDownSquare size={16} />}
-          label="Dropdown"
-          active={activeTool === 'dropdown'}
-          onClick={() => setActiveTool('dropdown')}
-        />
-        <ToolButton
-          icon={<CircleDot size={16} />}
-          label="Radio Group"
-          active={activeTool === 'radio'}
-          onClick={() => setActiveTool('radio')}
-        />
-        <ToolButton
-          icon={<PenLine size={16} />}
-          label="E-Signature"
-          active={activeTool === 'signature'}
-          onClick={() => setActiveTool('signature')}
-        />
-        <ToolButton
-          icon={<ShieldCheck size={16} />}
-          label="Digital Signature"
-          active={activeTool === 'digital_signature'}
-          onClick={() => setActiveTool('digital_signature')}
-        />
+        {isToolVisible('textbox') && (
+          <ToolButton
+            icon={<Type size={16} />}
+            label="Textbox"
+            active={activeTool === 'textbox'}
+            disabled={isToolDisabled('textbox')}
+            onClick={() => setActiveTool('textbox')}
+          />
+        )}
+        {isToolVisible('textarea') && (
+          <ToolButton
+            icon={<AlignLeft size={16} />}
+            label="Text Area"
+            active={activeTool === 'textarea'}
+            disabled={isToolDisabled('textarea')}
+            onClick={() => setActiveTool('textarea')}
+          />
+        )}
+        {isToolVisible('datetime') && (
+          <ToolButton
+            icon={<Calendar size={16} />}
+            label="Date & Time Picker"
+            active={activeTool === 'datetime'}
+            disabled={isToolDisabled('datetime')}
+            onClick={() => setActiveTool('datetime')}
+          />
+        )}
+        {isToolVisible('checklist') && (
+          <ToolButton
+            icon={<ListChecks size={16} />}
+            label="Check List"
+            active={activeTool === 'checklist'}
+            disabled={isToolDisabled('checklist')}
+            onClick={() => setActiveTool('checklist')}
+          />
+        )}
+        {isToolVisible('dropdown') && (
+          <ToolButton
+            icon={<ChevronDownSquare size={16} />}
+            label="Dropdown"
+            active={activeTool === 'dropdown'}
+            disabled={isToolDisabled('dropdown')}
+            onClick={() => setActiveTool('dropdown')}
+          />
+        )}
+        {isToolVisible('radio') && (
+          <ToolButton
+            icon={<CircleDot size={16} />}
+            label="Radio Group"
+            active={activeTool === 'radio'}
+            disabled={isToolDisabled('radio')}
+            onClick={() => setActiveTool('radio')}
+          />
+        )}
+        {isToolVisible('signature') && (
+          <ToolButton
+            icon={<PenLine size={16} />}
+            label="E-Signature"
+            active={activeTool === 'signature'}
+            disabled={isToolDisabled('signature')}
+            onClick={() => setActiveTool('signature')}
+          />
+        )}
+        {isToolVisible('digital_signature') && (
+          <ToolButton
+            icon={<ShieldCheck size={16} />}
+            label={labels.digitalSign}
+            active={activeTool === 'digital_signature'}
+            disabled={isToolDisabled('digital_signature')}
+            onClick={() => setActiveTool('digital_signature')}
+          />
+        )}
 
         <div style={{ width: '1px', height: '20px', backgroundColor: '#e5e7eb', margin: '0 6px' }} />
 
@@ -217,7 +253,7 @@ export const FormsToolbar: React.FC<FormsToolbarProps> = ({
           }}
         >
           <UserPlus size={14} color="#0284c7" />
-          <span>Roles ({roles.length})</span>
+          <span>{labels.roles ?? 'Roles'} ({roles.length})</span>
         </button>
 
         {/* Role View Filter */}

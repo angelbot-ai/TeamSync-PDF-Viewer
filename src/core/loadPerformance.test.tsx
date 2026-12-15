@@ -251,7 +251,14 @@ describe('PDF Viewer Load Performance & Optimization Suite', () => {
     const root = createRoot(container);
     const annotationManager = new AnnotationManager();
     const bus = new ViewerBus();
-    const onFirstPageRendered = vi.fn();
+    let getPageCallsAtFirstPaint: number[] | null = null;
+    const docPromise = pdfjsLib.getDocument({ url: '' }).promise as Promise<any>;
+    const mockDoc = await docPromise;
+    vi.mocked(mockDoc.getPage).mockClear();
+
+    const onFirstPageRendered = vi.fn(() => {
+      getPageCallsAtFirstPaint = vi.mocked(mockDoc.getPage).mock.calls.map((c: any) => c[0]);
+    });
 
     await act(async () => {
       root.render(
@@ -281,13 +288,10 @@ describe('PDF Viewer Load Performance & Optimization Suite', () => {
       await new Promise((r) => setTimeout(r, 10));
     });
 
-    const getPageCalls = (pdfjsLib.getDocument({ url: '' }).promise as any)
-      .then
-      ? vi.mocked((await pdfjsLib.getDocument({ url: '' }).promise).getPage).mock.calls.map((c: any) => c[0])
-      : [];
+    const measuredCalls = getPageCallsAtFirstPaint ?? vi.mocked(mockDoc.getPage).mock.calls.map((c: any) => c[0]);
 
     // Before or at first page rendered, only Page 1 should have been queried
-    const offscreenBeforeFirstPaint = getPageCalls.filter((p: number) => p > 1);
+    const offscreenBeforeFirstPaint = measuredCalls.filter((p: number) => p > 1);
     expect(offscreenBeforeFirstPaint.length).toBe(0);
 
     act(() => {

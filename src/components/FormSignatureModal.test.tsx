@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import { FormSignatureModal } from './FormSignatureModal';
-import type { FormField, FormRole, FormSignatureValue } from '../forms/types';
+import type { FormField, FormRole } from '../forms/types';
 
 describe('FormSignatureModal', () => {
   let container: HTMLDivElement;

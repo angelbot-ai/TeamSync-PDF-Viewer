@@ -11,9 +11,10 @@ interface ThumbnailProps {
   isActive: boolean;
   onClick: () => void;
   scale: number;
+  renderPdfFormFields?: boolean;
 }
 
-const Thumbnail = ({ pdfDoc, pageIndex, isActive, onClick, scale }: ThumbnailProps) => {
+const Thumbnail = ({ pdfDoc, pageIndex, isActive, onClick, scale, renderPdfFormFields = true }: ThumbnailProps) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [isVisible, setIsVisible] = useState(false);
@@ -61,12 +62,16 @@ const Thumbnail = ({ pdfDoc, pageIndex, isActive, onClick, scale }: ThumbnailPro
         canvas.style.width = `${viewport.width}px`;
         canvas.style.height = `${viewport.height}px`;
 
-        renderTask = page.render({
+        const renderParams: any = {
           canvasContext: ctx,
           canvas: canvas,
           transform: [outputScale, 0, 0, outputScale, 0, 0],
           viewport: viewport
-        });
+        };
+        if (renderPdfFormFields === false) {
+          renderParams.annotationMode = (pdfjsLib as any).AnnotationMode?.ENABLE_FORMS ?? 2;
+        }
+        renderTask = page.render(renderParams);
         await renderTask.promise;
       } catch (e: any) {
         if (e.name !== 'RenderingCancelledException') {
@@ -79,11 +84,13 @@ const Thumbnail = ({ pdfDoc, pageIndex, isActive, onClick, scale }: ThumbnailPro
     
     return () => {
       isCancelled = true;
-      if (renderTask) {
-        renderTask.cancel();
+      if (typeof renderTask?.cancel === 'function') {
+        try {
+          renderTask.cancel();
+        } catch {}
       }
     };
-  }, [pdfDoc, pageIndex, scale, isVisible]);
+  }, [pdfDoc, pageIndex, scale, isVisible, renderPdfFormFields]);
 
   // Base width is usually around 800 at scale 1. So we calculate a dummy width based on scale.
   const estimatedWidth = 800 * scale;
@@ -125,9 +132,10 @@ interface LeftSidebarProps {
   pdfDoc: pdfjsLib.PDFDocumentProxy | null;
   pageNum: number;
   setPageNum: (p: number) => void;
+  renderPdfFormFields?: boolean;
 }
 
-export default function LeftSidebar({ isOpen, pdfDoc, pageNum, setPageNum }: LeftSidebarProps) {
+export default function LeftSidebar({ isOpen, pdfDoc, pageNum, setPageNum, renderPdfFormFields = true }: LeftSidebarProps) {
   const [activeTab, setActiveTab] = useState<'Thumbnails' | 'Outline' | 'Bookmarks'>('Thumbnails');
   const [sidebarWidth, setSidebarWidth] = useState(250);
   const [isResizing, setIsResizing] = useState(false);
@@ -243,6 +251,7 @@ export default function LeftSidebar({ isOpen, pdfDoc, pageNum, setPageNum }: Lef
                   isActive={p === pageNum} 
                   onClick={() => setPageNum(p)}
                   scale={thumbScale}
+                  renderPdfFormFields={renderPdfFormFields}
                 />
               ))}
               {!pdfDoc && (

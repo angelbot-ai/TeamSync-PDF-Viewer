@@ -4,6 +4,7 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import { parseLinkTarget } from '../utils/linkUtils';
+import { ViewerModalPortal } from './ViewerModalPortal';
 
 interface InsertLinkModalProps {
   initialUrl?: string;
@@ -61,11 +62,12 @@ export default function InsertLinkModal({ initialUrl = '', initialText = '', sho
   };
 
   return (
-    <div style={{
-      position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-      backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-      zIndex: 3000
-    }}>
+    <ViewerModalPortal>
+      <div className="tspdf-modal" style={{
+        position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+        backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center',
+        zIndex: 3000
+      }}>
       <div style={{
         backgroundColor: '#fff',
         color: '#333',
@@ -234,6 +236,7 @@ export default function InsertLinkModal({ initialUrl = '', initialText = '', sho
           </button>
         </div>
       </div>
-    </div>
+      </div>
+    </ViewerModalPortal>
   );
 }

@@ -20,14 +20,14 @@ export function createWebViewer(options: WebViewerOptions, viewerElement: HTMLEl
     const root = ReactDOM.createRoot(viewerElement);
     const { path: _path, ...rest } = options;
     root.render(
-      <TeamSyncViewer
-        {...rest}
-        style={{ width: '100%', height: '100%' }}
-        onReady={(instance) => {
+      React.createElement(TeamSyncViewer, {
+        ...rest,
+        style: { width: '100%', height: '100%' },
+        onReady: (instance) => {
           instance._setUnmount(() => root.unmount());
           resolve(instance);
-        }}
-      />
+        },
+      })
     );
   });
 }

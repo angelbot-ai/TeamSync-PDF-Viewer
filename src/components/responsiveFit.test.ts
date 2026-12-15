@@ -1,7 +1,7 @@
 /**
  * © 2026 AngelBot Ai Pvt Ltd. All rights reserved.
  */
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import { calculateFitWidthScale } from '../utils/zoomUtils';
 
 describe('responsive fit and initial width-ratio calculations', () => {
@@ -52,26 +52,26 @@ describe('responsive fit and initial width-ratio calculations', () => {
 
   describe('ResizeObserver responsive tracking logic', () => {
     let resizeCallback: ((entries: any[]) => void) | null = null;
-    let observedElement: HTMLElement | null = null;
-    let disconnected = false;
+    let _observedElement: HTMLElement | null = null;
+    let _disconnected = false;
 
     class MockResizeObserver {
       constructor(cb: (entries: any[]) => void) {
         resizeCallback = cb;
       }
       observe(el: HTMLElement) {
-        observedElement = el;
+        _observedElement = el;
       }
       disconnect() {
-        disconnected = true;
+        _disconnected = true;
       }
       unobserve() {}
     }
 
     beforeEach(() => {
       resizeCallback = null;
-      observedElement = null;
-      disconnected = false;
+      _observedElement = null;
+      _disconnected = false;
       (globalThis as any).ResizeObserver = MockResizeObserver;
     });
 

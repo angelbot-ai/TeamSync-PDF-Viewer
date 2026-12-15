@@ -229,13 +229,15 @@ export class AnnotationManager {
   /**
    * Import an XFDF document or bare fragments. Annotations whose `name` already exists are
    * replaced (modify), new ones added; the change is flagged `imported` and is not undoable.
+   * Form field/value ingestion is opt-in via `{ formFields: true }` so importing comments never
+   * alters or overwrites form values unless explicitly requested.
    * Returns the imported annotations as they now exist in the list.
    */
-  async importAnnotations(xfdf: string): Promise<Annotation[]> {
+  async importAnnotations(xfdf: string, options?: { formFields?: boolean }): Promise<Annotation[]> {
     const resolver = this.requireResolver();
 
-    // Ingest XFDF form fields and values if present (F13)
-    if (this.formManager && (xfdf.includes('<widget') || xfdf.includes('<fields>'))) {
+    // Ingest XFDF form fields and values only when explicitly enabled (F13 / #11)
+    if (options?.formFields === true && this.formManager && (xfdf.includes('<widget') || xfdf.includes('<fields>'))) {
       try {
         const { fields, values } = await parseXfdfFormFields(xfdf, resolver);
         if (fields.length > 0) {
@@ -244,6 +246,8 @@ export class AnnotationManager {
               this.formManager.addField(f);
             }
           }
+        }
+        if (Object.keys(values).length > 0) {
           this.formManager.setValues(values, { force: true });
         }
       } catch (err) {

@@ -85,7 +85,7 @@ describe('officeConverter', () => {
       });
 
       // Mock fetch
-      const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      const fetchMock = vi.fn().mockImplementation(async (url: string, _init?: RequestInit) => {
         if (url === 'https://convert.example.com/forms/libreoffice/convert') {
           return {
             ok: true,

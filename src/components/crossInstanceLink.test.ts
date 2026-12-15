@@ -107,7 +107,7 @@ describe('Cross-Instance Document Linking', () => {
 
   it('allows onLinkClick callback to prevent default navigation via preventDefault()', async () => {
     const busA = new ViewerBus();
-    const instA = new WebViewerInstance(busA);
+    const _instA = new WebViewerInstance(busA);
     const onLinkClick = vi.fn((e: LinkClickEvent) => {
       e.preventDefault();
     });

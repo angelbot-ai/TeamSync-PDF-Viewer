@@ -1,7 +1,8 @@
 /**
  * © 2026 AngelBot Ai Pvt Ltd. All rights reserved.
  * acroFormIngestion — detects and extracts pre-existing AcroForm / Widget annotations
- * from loaded PDF documents into interactive FormField models (F12, Item 8).
+ * from loaded PDF documents into interactive FormField models (F12, Item 8), restoring
+ * TeamSync round-trip metadata (`TSFormSchema`) when present.
  */
 
 import type { FormField, FormDataRecord } from './types';
@@ -17,6 +18,47 @@ export interface AcroFormIngestionOptions {
   isCancelled?: () => boolean;
 }
 
+function decodeBase64Utf8(b64: string): string | null {
+  try {
+    const globalBuffer = (globalThis as any).Buffer;
+    if (globalBuffer && typeof globalBuffer.from === 'function') {
+      return globalBuffer.from(b64, 'base64').toString('utf8');
+    }
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+async function readStoredSchema(pdfDoc: any): Promise<FormField[] | null> {
+  if (typeof pdfDoc?.getMetadata !== 'function') return null;
+  try {
+    const meta = await pdfDoc.getMetadata();
+    const custom = meta?.info?.Custom;
+    const raw =
+      custom instanceof Map
+        ? custom.get('TSFormSchema')
+        : custom && typeof custom === 'object'
+        ? custom.TSFormSchema
+        : undefined;
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    const jsonText = raw.trim().startsWith('{') ? raw : decodeBase64Utf8(raw);
+    if (!jsonText) return null;
+    const parsed = JSON.parse(jsonText);
+    if (parsed && Array.isArray(parsed.fields)) {
+      return parsed.fields as FormField[];
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export async function extractAcroFormFields(
   pdfDoc: any,
   resolver?: GeometryResolver,
@@ -26,6 +68,17 @@ export async function extractAcroFormFields(
   const values: FormDataRecord = {};
   if (!pdfDoc) return { fields, values };
 
+  const storedSchema = await readStoredSchema(pdfDoc);
+  if (options?.isCancelled?.()) return { fields, values };
+  const storedByName = new Map<string, FormField>();
+  if (storedSchema) {
+    for (const sf of storedSchema) {
+      if (sf && typeof sf.name === 'string') {
+        storedByName.set(sf.name.trim(), sf);
+      }
+    }
+  }
+
   let candidatePages: Set<number> | null = null;
   // Kept for the sealed-signature check: pdf.js files every field object under its full name.
   let fieldObjectsSeen: unknown = null;
@@ -34,9 +87,10 @@ export async function extractAcroFormFields(
   if (typeof pdfDoc.getFieldObjects === 'function') {
     try {
       const fieldObjects = await pdfDoc.getFieldObjects();
+      if (options?.isCancelled?.()) return { fields, values };
       fieldObjectsSeen = fieldObjects;
-      // null / undefined means catalog has no /AcroForm dictionary — 0 page reads needed!
-      if (fieldObjects === null || fieldObjects === undefined) {
+      // null / undefined means catalog has no /AcroForm dictionary — 0 page reads needed unless schema exists!
+      if ((fieldObjects === null || fieldObjects === undefined) && !storedSchema?.length) {
         return { fields, values };
       }
 
@@ -54,7 +108,7 @@ export async function extractAcroFormFields(
             }
           }
         }
-      } else if (typeof fieldObjects === 'object') {
+      } else if (fieldObjects && typeof fieldObjects === 'object') {
         const entries = Object.values(fieldObjects);
         hasEntries = entries.length > 0;
         for (const items of entries) {
@@ -66,6 +120,15 @@ export async function extractAcroFormFields(
             }
           }
         }
+      }
+
+      if (storedSchema?.length) {
+        for (const sf of storedSchema) {
+          if (typeof sf.pageIndex === 'number' && sf.pageIndex >= 1) {
+            candidatePages.add(sf.pageIndex);
+          }
+        }
+        hasEntries = true;
       }
 
       // If getFieldObjects resolved with an empty map/object or no page widgets
@@ -105,6 +168,8 @@ export async function extractAcroFormFields(
   });
 
   const seenFieldNames = new Set<string>();
+  const checklistSelectedByName = new Map<string, Set<string>>();
+  const seenChecklistParentNames = new Set<string>();
 
   const yieldIdle = (): Promise<void> => {
     return new Promise((resolve) => {
@@ -116,10 +181,24 @@ export async function extractAcroFormFields(
     });
   };
 
+  // Pre-index checklist children stored in TSFormSchema (`parent.sanitizedOpt` -> `{ parent, optLabel }`)
+  const checklistChildLookup = new Map<string, { parent: FormField; optLabel: string }>();
+  if (storedSchema) {
+    for (const sf of storedSchema) {
+      if (sf.type === 'checklist') {
+        const opts = sf.options && sf.options.length > 0 ? sf.options : ['Item 1'];
+        opts.forEach((opt, idx) => {
+          const safeKey = `${sf.name}.${opt.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+          checklistChildLookup.set(safeKey, { parent: sf, optLabel: opt });
+          checklistChildLookup.set(`${sf.name}_${idx}`, { parent: sf, optLabel: opt });
+        });
+      }
+    }
+  }
+
   for (let i = 0; i < pagesToScan.length; i += sliceSize) {
     if (options?.isCancelled?.()) break;
 
-    // Yield to the event loop between slices after the first slice
     if (i > 0) {
       await yieldIdle();
       if (options?.isCancelled?.()) break;
@@ -143,12 +222,33 @@ export async function extractAcroFormFields(
         for (const a of annotations) {
           if (a.subtype !== 'Widget' || !a.rect || a.rect.length !== 4) continue;
           const name = (a.fieldName || a.id || `field_${pageNum}_${fields.length + 1}`).trim();
+
+          // Restore checklist group from individual AcroForm checkboxes using stored TSFormSchema (#2)
+          const checklistMatch = checklistChildLookup.get(name);
+          if (checklistMatch) {
+            const { parent, optLabel } = checklistMatch;
+            const isChecked = Boolean(a.fieldValue === true || a.fieldValue === 'Yes' || a.fieldValue === 'On');
+            if (!checklistSelectedByName.has(parent.name)) {
+              checklistSelectedByName.set(parent.name, new Set());
+            }
+            if (isChecked) {
+              checklistSelectedByName.get(parent.name)!.add(optLabel);
+            }
+            if (!seenChecklistParentNames.has(parent.name)) {
+              seenChecklistParentNames.add(parent.name);
+              fields.push({ ...parent });
+            }
+            continue;
+          }
+
           if (seenFieldNames.has(name)) continue;
           seenFieldNames.add(name);
 
+          const stored = storedByName.get(name);
+
           let x = a.rect[0];
-          let width = Math.max(10, a.rect[2] - a.rect[0]);
-          let height = Math.max(10, a.rect[3] - a.rect[1]);
+          let width = Math.max(8, a.rect[2] - a.rect[0]);
+          let height = Math.max(8, a.rect[3] - a.rect[1]);
           let y = viewport.height - a.rect[3];
 
           if (g) {
@@ -163,17 +263,16 @@ export async function extractAcroFormFields(
 
           let type: FormField['type'] = 'text';
           if (a.fieldType === 'Btn') {
-            if (a.radioButton) {
-              type = 'radio';
-            } else {
-              type = 'checkbox';
-            }
+            type = a.radioButton ? 'radio' : 'checkbox';
           } else if (a.fieldType === 'Ch') {
             type = 'dropdown';
           } else if (a.fieldType === 'Sig') {
-            type = 'signature';
+            type = stored?.type === 'digital_signature' || stored?.signatureType === 'digital' ? 'digital_signature' : 'signature';
           } else if (a.fieldType === 'Tx') {
             type = a.multiLine ? 'textarea' : 'text';
+          }
+          if (stored?.type) {
+            type = stored.type;
           }
 
           let fieldVal = a.fieldValue !== undefined ? a.fieldValue : a.defaultFieldValue;
@@ -181,25 +280,50 @@ export async function extractAcroFormFields(
             fieldVal = Boolean(a.fieldValue === true || a.fieldValue === 'Yes' || a.fieldValue === 'On');
           }
 
-          const fieldOptions = Array.isArray(a.options)
-            ? a.options.map((o: any) => (typeof o === 'string' ? o : o.displayValue || o.exportValue))
-            : undefined;
+          const fieldOptions =
+            stored?.options ??
+            (Array.isArray(a.options)
+              ? a.options.map((o: any) => (typeof o === 'string' ? o : o.displayValue || o.exportValue))
+              : undefined);
 
-          fields.push({
-            id: a.id || generateSecureId('field'),
+          const baseField: FormField = {
+            id: (type === 'signature' || type === 'digital_signature' ? a.id : stored?.id || a.id) || generateSecureId('field'),
             name,
             type,
-            pageIndex: pageNum,
-            x: Math.round(x),
-            y: Math.round(y),
-            width: Math.round(width),
-            height: Math.round(height),
-            label: a.alternativeText || name,
-            required: Boolean(a.required),
-            readOnly: Boolean(a.readOnly),
+            pageIndex: stored?.pageIndex ?? pageNum,
+            x: stored ? stored.x : Math.round(x),
+            y: stored ? stored.y : Math.round(y),
+            width: stored ? stored.width : Math.round(width),
+            height: stored ? stored.height : Math.round(height),
+            label: stored?.label ?? (a.alternativeText || name),
+            required: stored?.required ?? Boolean(a.required),
+            readOnly: stored?.readOnly ?? Boolean(a.readOnly),
             defaultValue: fieldVal,
             options: fieldOptions,
-          });
+          };
+
+          if (stored) {
+            if (stored.placeholder !== undefined) baseField.placeholder = stored.placeholder;
+            if (stored.flowOrder !== undefined) baseField.flowOrder = stored.flowOrder;
+            if (stored.signTagText !== undefined) baseField.signTagText = stored.signTagText;
+            if (stored.signatureType !== undefined) baseField.signatureType = stored.signatureType;
+            if (stored.roleId !== undefined) baseField.roleId = stored.roleId;
+            if (stored.dateFormat !== undefined) baseField.dateFormat = stored.dateFormat;
+            if (stored.dateDisplayFormat !== undefined) baseField.dateDisplayFormat = stored.dateDisplayFormat;
+            if (stored.lockedReason !== undefined) baseField.lockedReason = stored.lockedReason;
+            if (stored.textColor !== undefined) baseField.textColor = stored.textColor;
+            if (stored.backgroundColor !== undefined) baseField.backgroundColor = stored.backgroundColor;
+            if (stored.borderColor !== undefined) baseField.borderColor = stored.borderColor;
+            if (stored.borderWidth !== undefined) baseField.borderWidth = stored.borderWidth;
+            if (stored.borderRadius !== undefined) baseField.borderRadius = stored.borderRadius;
+            if (stored.fontFamily !== undefined) baseField.fontFamily = stored.fontFamily;
+            if (stored.fontSize !== undefined) baseField.fontSize = stored.fontSize;
+            if (stored.fontWeight !== undefined) baseField.fontWeight = stored.fontWeight;
+            if (stored.fontStyle !== undefined) baseField.fontStyle = stored.fontStyle;
+            if (stored.textAlign !== undefined) baseField.textAlign = stored.textAlign;
+          }
+
+          fields.push(baseField);
 
           if (fieldVal !== undefined && fieldVal !== null && fieldVal !== '') {
             values[name] = fieldVal;
@@ -211,8 +335,14 @@ export async function extractAcroFormFields(
     }
   }
 
+  for (const [parentName, selectedOpts] of checklistSelectedByName.entries()) {
+    if (selectedOpts.size > 0) {
+      values[parentName] = Array.from(selectedOpts);
+    }
+  }
+
   // Only a PDF with a signature field asks pdf.js for its signatures (one worker round trip).
-  if (!options?.isCancelled?.() && fields.some((f) => f.type === 'signature')) {
+  if (!options?.isCancelled?.() && fields.some((f) => f.type === 'signature' || f.type === 'digital_signature')) {
     const sealedRefs = await readSealedSignatureRefs(pdfDoc);
     if (sealedRefs.length > 0) {
       return withoutSealedSignatureFields(fields, values, sealedRefs, fullNamesByRef(fieldObjectsSeen));
@@ -223,17 +353,13 @@ export async function extractAcroFormFields(
 
 /**
  * The object refs (pdf.js ids such as "15R") of the PDF's signature fields that already hold a signature (a /V
- * signature dictionary with a sane byte range and contents), from pdf.js `getSignatures()`. pdf.js clears every
- * signature field's value before it reaches the viewer, so this is the only per-field signal. It says the field is
- * filled, not that the signature is valid: nothing here may be shown as "verified". Empty when the PDF has none, or
- * the pdf.js build lacks the call (before 6.x), or the call fails.
+ * signature dictionary with a sane byte range and contents), from pdf.js `getSignatures()`.
  */
 async function readSealedSignatureRefs(pdfDoc: any): Promise<string[]> {
   if (typeof pdfDoc?.getSignatures !== 'function') return [];
   try {
     const signatures = await pdfDoc.getSignatures();
     if (!Array.isArray(signatures)) return [];
-    // An entry id is "<field ref>:<byte range>"; an inline (unreferenced) field gives "inline", which matches nothing.
     return signatures
       .map((s: any) => (typeof s?.id === 'string' ? s.id.split(':')[0] : ''))
       .filter((ref: string) => ref !== '');
@@ -243,10 +369,6 @@ async function readSealedSignatureRefs(pdfDoc: any): Promise<string[]> {
   }
 }
 
-/**
- * Per field object ref, its full name, from pdf.js `getFieldObjects()`: pdf.js walks the form's field tree and files
- * every field object (a field and each of its widgets) under the field's full name (parent names joined with ".").
- */
 function fullNamesByRef(fieldObjects: unknown): Map<string, string> {
   const names = new Map<string, string>();
   const entries: Array<[unknown, unknown]> =
@@ -265,14 +387,7 @@ function fullNamesByRef(fieldObjects: unknown): Map<string, string> {
 }
 
 /**
- * A signed signature field is part of the signed content, not a field to fill: it is dropped from the form, so it is
- * never offered for signing, never counted as due, and nothing is drawn over the seal (the page renders the seal's
- * own appearance). A form field is dropped when it is the signed field itself (a field that is its own widget, the
- * usual case: same object ref), or when its full name is the signed field's full name as pdf.js resolves it from the
- * signed field's object ref (a field whose widgets are separate objects; widgets carry their field's full name).
- * The viewer never compares partial names (/T), so a different field that merely shares one is not dropped. Only a
- * malformed field tree that makes pdf.js give two fields the same full name (duplicate full names, or /Fields listing
- * a child without its parent) could merge them; ingestion already shows one field per full name.
+ * Drops cryptographically sealed signature fields from interactive form offerings.
  */
 export function withoutSealedSignatureFields(
   fields: FormField[],
@@ -287,7 +402,7 @@ export function withoutSealedSignatureFields(
     if (name) names.add(name);
   }
   const drop = new Set(
-    fields.filter((f) => f.type === 'signature' && (refs.has(f.id) || names.has(f.name))).map((f) => f.id)
+    fields.filter((f) => (f.type === 'signature' || f.type === 'digital_signature') && (refs.has(f.id) || names.has(f.name))).map((f) => f.id)
   );
   if (drop.size === 0) return { fields, values };
   const kept = fields.filter((f) => !drop.has(f.id));

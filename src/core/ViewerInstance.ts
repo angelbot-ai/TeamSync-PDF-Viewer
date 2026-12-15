@@ -6,11 +6,11 @@
 import type React from 'react';
 import type * as pdfjsLib from 'pdfjs-dist';
 import { ViewerBus } from './eventBus';
-import { buildPdfBytes, type ExportOptions } from './export';
+import { buildPdfBytes, type ExportOptions, type ExportReport, type ExportWarning, type FieldRename } from './export';
 import type { Annotation } from '../annotations/types';
 import { AnnotationManager } from '../annotations/AnnotationManager';
 import { createGeometryResolver } from '../annotations/geometry';
-import type { Redaction, WatermarkOptions, ViewerEventMap, ViewerEventType, TransientHighlight, ViewerUser, FormMode } from './types';
+import type { Redaction, WatermarkOptions, ViewerEventMap, ViewerEventType, TransientHighlight, ViewerUser, FormMode, ExportFontConfig, ViewerTabName, ViewerColorScheme } from './types';
 import { searchPdfText, type SearchResult } from '../hooks/usePdfSearch';
 import { copyTextToClipboard } from '../utils/clipboardUtils';
 import { FormManager } from '../forms/FormManager';
@@ -85,6 +85,10 @@ export interface ViewerBinding {
   getActiveTab?(): string;
   /** The viewer's `formMode`; in 'static' mode exports carry no form fields. */
   getFormMode?(): FormMode | undefined;
+  /** Host-supplied Unicode export fonts. */
+  getExportFonts?(): ExportFontConfig[] | undefined;
+  /** Default date display format from options / formOptions. */
+  getDateDisplayFormat?(): string | undefined;
 }
 
 const noBinding = (): never => {
@@ -618,6 +622,15 @@ export class WebViewerInstance {
    * static form mode no form fields are written). Uses the bytes of the loaded document; never re-fetches the URL.
    */
   async getFileData(options: ExportOptions = {}): Promise<Uint8Array> {
+    const report = await this.getFileDataWithReport(options);
+    return report.bytes;
+  }
+
+  /**
+   * Same as `getFileData()`, returning `{ bytes, warnings, renames }` so hosts can inspect
+   * renamed duplicate fields, overflow warnings, or signature load errors.
+   */
+  async getFileDataWithReport(options: ExportOptions = {}): Promise<ExportReport> {
     const b = this.binding ?? noBinding();
     const pdf = b.getPdfDocument();
     const url = b.getDocumentUrl();
@@ -633,7 +646,9 @@ export class WebViewerInstance {
     // Static form mode shows the page as the PDF draws it, so an export writes no form fields either: whatever the
     // FormManager holds (host fields, fields read before a switch to static) stays out of the file.
     const staticForms = b.getFormMode?.() === 'static';
-    return buildPdfBytes(
+    let warnings: ExportWarning[] = [];
+    let renames: FieldRename[] = [];
+    const bytes = await buildPdfBytes(
       {
         getSourceBytes,
         getPageGeometry: pdf ? createGeometryResolver(pdf) : undefined,
@@ -643,9 +658,28 @@ export class WebViewerInstance {
         signerName: this.formManager.getEffectiveSignerName() || b.getCurrentUserName(),
         formFields: staticForms ? [] : this.formManager.getFields(),
         formData: staticForms ? {} : this.formManager.getValues(),
+        exportFonts: options.exportFonts ?? b.getExportFonts?.(),
+        dateDisplayFormat: options.dateDisplayFormat ?? b.getDateDisplayFormat?.() ?? this.formManager.getOptions().dateDisplayFormat,
       },
-      options
+      {
+        ...options,
+        onWarnings: (w) => {
+          warnings = w;
+          options.onWarnings?.(w);
+        },
+        onRenames: (r) => {
+          renames = r;
+          options.onRenames?.(r);
+        },
+      }
     );
+    if (renames.length > 0) {
+      this.bus.emit('fieldsRenamed', { renames });
+    }
+    if (warnings.length > 0) {
+      this.bus.emit('exportWarnings', { warnings });
+    }
+    return { bytes, warnings, renames };
   }
 
   /**
@@ -681,8 +715,14 @@ export class WebViewerInstance {
     },
     /** Returns currently active tab (F15). */
     getActiveTab: () => this.getActiveTab(),
-    /** Theming is not implemented; kept for API compatibility. */
-    setTheme: (_theme: string) => {},
+    /** Restricts visible header tabs at runtime (`['View', 'Annotate', 'Forms']`). */
+    setVisibleTabs: (tabs: ViewerTabName[]) => this.bus.emit('action-set-visible-tabs', { tabs }),
+    /** Disables specific annotation or form tools at runtime. */
+    disableTools: (tools: string[]) => this.bus.emit('action-disable-tools', { tools }),
+    /** Re-enables specific annotation or form tools at runtime. */
+    enableTools: (tools: string[]) => this.bus.emit('action-enable-tools', { tools }),
+    /** Switches color scheme (`'light' | 'dark' | 'auto'`). */
+    setTheme: (theme: ViewerColorScheme | string) => this.bus.emit('action-set-color-scheme', { colorScheme: theme }),
     goToPage: (pageNumber: number) => this.goToPage(pageNumber),
     setCurrentPageNumber: (pageNumber: number) => this.goToPage(pageNumber),
     openElements: (elements: string[]) => this.bus.emit('action-open-elements', { elements }),

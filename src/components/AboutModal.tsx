@@ -4,6 +4,7 @@
 import React from 'react';
 import { X, Info, ExternalLink } from 'lucide-react';
 import { VERSION } from '../version';
+import { ViewerModalPortal } from './ViewerModalPortal';
 
 interface AboutModalProps {
   onClose: () => void;
@@ -50,11 +51,12 @@ export default function AboutModal({ onClose }: AboutModalProps) {
     };
   }, []);
   return (
-    <div style={{
-      position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-      backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-      zIndex: 3000
-    }}>
+    <ViewerModalPortal>
+      <div className="tspdf-modal" style={{
+        position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+        backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center',
+        zIndex: 3000
+      }}>
       <div style={{
         backgroundColor: '#fff',
         color: '#333',
@@ -156,6 +158,7 @@ export default function AboutModal({ onClose }: AboutModalProps) {
           </button>
         </div>
       </div>
-    </div>
+      </div>
+    </ViewerModalPortal>
   );
 }

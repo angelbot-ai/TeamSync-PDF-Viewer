@@ -59,6 +59,8 @@ interface PageRendererProps {
   activeFormTool?: FormToolType;
   setActiveFormTool?: (tool: FormToolType) => void;
   canFillForms?: boolean;
+  readonlyForms?: boolean;
+  renderPdfFormFields?: boolean;
   showFlowOrder?: boolean;
   selectedRoleFilter?: string | null;
   highlightedRoleId?: string | null;
@@ -73,10 +75,11 @@ function PageRendererComponent({
   onAnnotationMouseEnter, onClearSelection,
   watermark, watermarkText, redactions, onDiscardRedaction, onRendered,
   hideAnnotationsUntilPageRendered = true, onLinkClick,
-  formManager, activeFormTool = 'select', setActiveFormTool, canFillForms = true,
+  formManager, activeFormTool = 'select', setActiveFormTool, canFillForms = true, readonlyForms = false, renderPdfFormFields = true,
   showFlowOrder = true, selectedRoleFilter = null, highlightedRoleId = null,
   isInViewport: propIsInViewport
 }: PageRendererProps) {
+  const [redrawNonce, setRedrawNonce] = useState(0);
   const onRenderedRef = useRef(onRendered);
   useEffect(() => {
     onRenderedRef.current = onRendered;
@@ -95,14 +98,10 @@ function PageRendererComponent({
   const [internalIsInViewport, setInternalIsInViewport] = useState<boolean>(() => {
     return typeof IntersectionObserver === 'undefined' || pageNum === 1;
   });
-  const isInViewport = propIsInViewport ?? internalIsInViewport;
+  const isInViewport = propIsInViewport ?? (typeof IntersectionObserver === 'undefined' ? true : internalIsInViewport);
 
   useEffect(() => {
-    if (typeof propIsInViewport === 'boolean') return;
-    if (typeof IntersectionObserver === 'undefined') {
-      setInternalIsInViewport(true);
-      return;
-    }
+    if (typeof propIsInViewport === 'boolean' || typeof IntersectionObserver === 'undefined') return;
     const el = pageContainerRef.current;
     if (!el) return;
 
@@ -219,11 +218,15 @@ function PageRendererComponent({
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
 
-        const renderTask = page.render({
+        const renderParams: any = {
           canvasContext: ctx,
           canvas: tempCanvas,
-          viewport: viewport
-        });
+          viewport: viewport,
+        };
+        if (renderPdfFormFields === false) {
+          renderParams.annotationMode = (pdfjsLib as any).AnnotationMode?.ENABLE_FORMS ?? 2;
+        }
+        const renderTask = page.render(renderParams);
         renderTaskRef.current = renderTask;
         await renderTask.promise;
         renderTaskRef.current = null;
@@ -311,10 +314,14 @@ function PageRendererComponent({
             destCtx.imageSmoothingEnabled = true;
             destCtx.imageSmoothingQuality = 'high';
             destCtx.drawImage(tempCanvas, 0, 0);
+            hasRenderedOnceRef.current = true;
+            setIsCanvasRendered(true);
+            onRenderedRef.current?.(pageNum);
+          } else {
+            destCanvas.width = 0;
+            destCanvas.height = 0;
+            setIsCanvasRendered(false);
           }
-          hasRenderedOnceRef.current = true;
-          setIsCanvasRendered(true);
-          onRenderedRef.current?.(pageNum);
         }
         // Immediately release offscreen canvas GPU texture memory
         tempCanvas.width = 0;
@@ -351,11 +358,37 @@ function PageRendererComponent({
         pageProxyRef.current = null;
       }
     };
-  }, [pageNum, pdfDoc, scale, rotation, basePageWidth, basePageHeight, watermark, watermarkText, redactions, isInViewport]);
+  }, [pageNum, pdfDoc, scale, rotation, basePageWidth, basePageHeight, watermark, watermarkText, redactions, isInViewport, renderPdfFormFields, redrawNonce]);
+
+  // Recover cleanly if the backing GPU/2D canvas context is evicted on background tab resume.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const handleContextLost = (e: Event) => {
+      if (typeof (e as any).preventDefault === 'function') e.preventDefault();
+      hasRenderedOnceRef.current = false;
+      setIsCanvasRendered(false);
+    };
+    const handleContextRestored = () => {
+      hasRenderedOnceRef.current = false;
+      setRedrawNonce((n) => n + 1);
+    };
+    canvas.addEventListener('contextlost', handleContextLost);
+    canvas.addEventListener('contextrestored', handleContextRestored);
+    return () => {
+      canvas.removeEventListener('contextlost', handleContextLost);
+      canvas.removeEventListener('contextrestored', handleContextRestored);
+    };
+  }, []);
+
+  const [prevTextDocAndPage, setPrevTextDocAndPage] = useState({ pdfDoc, pageNum });
+  if (prevTextDocAndPage.pdfDoc !== pdfDoc || prevTextDocAndPage.pageNum !== pageNum) {
+    setPrevTextDocAndPage({ pdfDoc, pageNum });
+    setTextContent(null);
+  }
 
   useEffect(() => {
     hasLoadedTextRef.current = false;
-    setTextContent(null);
   }, [pdfDoc, pageNum]);
 
   // Load TextContent independently - gated on viewport and cached
@@ -467,10 +500,14 @@ function PageRendererComponent({
   // Load Native PDF Link Annotations - gated on viewport and cached
   const [nativeLinks, setNativeLinks] = useState<Array<{ id: string; rect: number[]; url: string }>>([]);
   const hasLoadedLinksRef = useRef(false);
+  const [prevLinksDocAndPage, setPrevLinksDocAndPage] = useState({ pdfDoc, pageNum });
+  if (prevLinksDocAndPage.pdfDoc !== pdfDoc || prevLinksDocAndPage.pageNum !== pageNum) {
+    setPrevLinksDocAndPage({ pdfDoc, pageNum });
+    setNativeLinks([]);
+  }
 
   useEffect(() => {
     hasLoadedLinksRef.current = false;
-    setNativeLinks([]);
   }, [pdfDoc, pageNum]);
 
   useEffect(() => {
@@ -542,6 +579,7 @@ function PageRendererComponent({
           left: 0, 
           top: 0,
           display: 'block',
+          visibility: isCanvasRendered ? 'visible' : 'hidden',
           imageRendering: 'auto'
         }} 
       />
@@ -1088,6 +1126,7 @@ function PageRendererComponent({
           setActiveTool={setActiveFormTool || (() => {})}
           formManager={formManager}
           canFillForms={canFillForms}
+          readonlyForms={readonlyForms}
           showFlowOrder={showFlowOrder}
           selectedRoleFilter={selectedRoleFilter}
           highlightedRoleId={highlightedRoleId}
@@ -1111,8 +1150,11 @@ const PageRenderer = React.memo(PageRendererComponent, (prevProps, nextProps) =>
          prevProps.activeFormTool === nextProps.activeFormTool &&
          prevProps.showFlowOrder === nextProps.showFlowOrder &&
          prevProps.selectedRoleFilter === nextProps.selectedRoleFilter &&
+         prevProps.highlightedRoleId === nextProps.highlightedRoleId &&
          prevProps.formManager === nextProps.formManager &&
          prevProps.canFillForms === nextProps.canFillForms &&
+         prevProps.readonlyForms === nextProps.readonlyForms &&
+         prevProps.renderPdfFormFields === nextProps.renderPdfFormFields &&
          prevProps.selectedAnnotationId === nextProps.selectedAnnotationId &&
          prevProps.activeSearchResult === nextProps.activeSearchResult &&
          prevProps.watermark === nextProps.watermark &&

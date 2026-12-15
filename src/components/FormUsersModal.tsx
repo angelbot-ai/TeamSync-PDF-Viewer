@@ -8,6 +8,7 @@ import { X, Users, Plus, Trash2, Check, Sparkles } from 'lucide-react';
 import type { FormManager } from '../forms/FormManager';
 import type { FormRole } from '../forms/types';
 import { generateSecureId } from '../annotations/ids';
+import { ViewerModalPortal } from './ViewerModalPortal';
 
 interface FormUsersModalProps {
   formManager: FormManager;
@@ -137,25 +138,28 @@ export const FormUsersModal: React.FC<FormUsersModalProps> = ({
   };
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        backgroundColor: 'rgba(0, 0, 0, 0.45)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 9999,
-      }}
-      onClick={onClose}
-    >
+    <ViewerModalPortal>
       <div
+        className="tspdf-modal"
         style={{
-          backgroundColor: '#ffffff',
-          borderRadius: '10px',
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          backgroundColor: 'rgba(0, 0, 0, 0.45)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 9999,
+        }}
+        onClick={onClose}
+      >
+        <div
+          style={{
+            backgroundColor: '#ffffff',
+            color: '#0f172a',
+            borderRadius: '10px',
           width: '520px',
           maxWidth: '92vw',
           maxHeight: '90vh',
@@ -519,6 +523,7 @@ export const FormUsersModal: React.FC<FormUsersModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+      </div>
+    </ViewerModalPortal>
   );
 };

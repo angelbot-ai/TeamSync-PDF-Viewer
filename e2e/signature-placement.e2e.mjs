@@ -96,7 +96,7 @@ try {
   assert.ok(Math.abs(ib.x + ib.width / 2 - click.x) < 4 && Math.abs(ib.y + ib.height / 2 - click.y) < 4, 'centred on the click');
   // Pixel proof: some non-white ink inside the signature box in the screenshot.
   await page.screenshot({ path: SHOT });
-  const ink = await page.evaluate(async ({ b, src }) => {
+  const ink = await page.evaluate(async ({ b: _b, src }) => {
     const im = new Image(); im.src = src; await im.decode();
     const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
     const g = c.getContext('2d'); g.drawImage(im, 0, 0);

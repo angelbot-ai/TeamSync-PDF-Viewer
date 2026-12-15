@@ -19,6 +19,8 @@ import {
 import type { FormManager } from '../forms/FormManager';
 import type { FormField, FormDataRecord, FormRole, FormFeatureOptions } from '../forms/types';
 import type { ViewerUser } from '../core/types';
+import { normalizeCheckboxValue } from '../forms/valueUtils';
+import { useViewerCustomization } from '../core/customization';
 
 interface FormFillerActionsProps {
   formManager: FormManager;
@@ -29,6 +31,7 @@ export const FormFillerActions: React.FC<FormFillerActionsProps> = ({
   formManager,
   onDownloadFilledPdf,
 }) => {
+  const { labels } = useViewerCustomization();
   const [fields, setFields] = useState<FormField[]>(() => formManager.getFields());
   const [values, setValues] = useState<FormDataRecord>(() => formManager.getValues());
   const [roles, setRoles] = useState<FormRole[]>(() => formManager.getRoles());
@@ -77,6 +80,7 @@ export const FormFillerActions: React.FC<FormFillerActionsProps> = ({
   const targetRequiredCount = targetFields.filter((f) => f.required).length;
   const targetFilledCount = targetFields.filter((f) => {
     const val = values[f.name];
+    if (f.type === 'checkbox') return normalizeCheckboxValue(val);
     if (val === undefined || val === null || val === '') return false;
     if (Array.isArray(val) && val.length === 0) return false;
     return true;
@@ -88,7 +92,7 @@ export const FormFillerActions: React.FC<FormFillerActionsProps> = ({
     if (f.type !== 'signature' && f.type !== 'digital_signature') return false;
     if (currentRoleId && f.roleId && f.roleId !== currentRoleId) return false;
     const val = values[f.name];
-    return !Boolean(typeof val === 'object' && val && (val.dataUrl || val.imageUrl));
+    return !(typeof val === 'object' && val && (val.dataUrl || val.imageUrl));
   });
 
   const handleApplyAdoptedToAll = () => {
@@ -132,13 +136,14 @@ export const FormFillerActions: React.FC<FormFillerActionsProps> = ({
 
   return (
     <div
+      className="tspdf-filler-bar"
       style={{
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
         padding: '6px 14px',
-        backgroundColor: '#f8fafc',
-        borderBottom: '1px solid #e2e8f0',
+        backgroundColor: 'var(--toolbar-bg, #f8fafc)',
+        borderBottom: '1px solid var(--border-color, #e2e8f0)',
         fontSize: '12px',
         userSelect: 'none',
         flexWrap: 'wrap',
@@ -160,7 +165,7 @@ export const FormFillerActions: React.FC<FormFillerActionsProps> = ({
             fontSize: '11px',
           }}
         >
-          <FileSpreadsheet size={13} /> Form Mode
+          <FileSpreadsheet size={13} /> {labels.formModeBadge}
         </span>
 
         {/* Role "Filling as:" selector */}
@@ -177,7 +182,7 @@ export const FormFillerActions: React.FC<FormFillerActionsProps> = ({
             }}
           >
             <Users size={13} color={currentRole?.color || '#64748b'} />
-            <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 500 }}>Filling as:</span>
+            <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 500 }}>{labels.fillingAs}</span>
 
             {/* Current User Name (if passed by host application) */}
             {currentUser?.name && (
@@ -377,7 +382,7 @@ export const FormFillerActions: React.FC<FormFillerActionsProps> = ({
               fontWeight: 500,
             }}
           >
-            <CheckCircle2 size={13} color="#0284c7" /> Validate
+            <CheckCircle2 size={13} color="#0284c7" /> {labels.validate}
           </button>
         )}
 
@@ -400,7 +405,7 @@ export const FormFillerActions: React.FC<FormFillerActionsProps> = ({
               fontWeight: 500,
             }}
           >
-            <Download size={13} /> Export JSON
+            <Download size={13} /> {labels.exportJson}
           </button>
         )}
 
@@ -423,7 +428,7 @@ export const FormFillerActions: React.FC<FormFillerActionsProps> = ({
               fontWeight: 500,
             }}
           >
-            <Download size={13} /> Download PDF
+            <Download size={13} /> {labels.exportPdf}
           </button>
         )}
 
@@ -444,7 +449,7 @@ export const FormFillerActions: React.FC<FormFillerActionsProps> = ({
               fontSize: '11px',
             }}
           >
-            <RotateCcw size={13} /> Reset
+            <RotateCcw size={13} /> {labels.reset}
           </button>
         )}
       </div>

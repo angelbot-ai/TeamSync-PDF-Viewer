@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { FormManager, DEFAULT_ROLES } from './FormManager';
+import { FormManager } from './FormManager';
 import type { FormField } from './types';
 
 describe('FormManager Multi-User & Flow Flow Engine', () => {

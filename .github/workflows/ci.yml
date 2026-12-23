@@ -4,9 +4,16 @@ on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
 
 permissions:
   contents: read
+
+# CI-load trim 2 (2026-12-23): a newer push to a PR cancels that PR's older run; pushes to main get a group of
+# their own (per commit), so a merge (and its publish) is never cancelled.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}-{1}', github.ref_name, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:

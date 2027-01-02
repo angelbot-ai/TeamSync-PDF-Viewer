@@ -46,7 +46,7 @@ import type { Redaction, WatermarkOptions } from './types';
 import type { FormField, FormDataRecord } from '../forms/types';
 import { normalizeCheckboxValue } from '../forms/valueUtils';
 import { formatDateTimeDisplay } from '../forms/dateUtils';
-import { ExportFontResolver, type ExportFontConfig } from './exportFonts';
+import { ExportFontResolver, type ExportFontsOption } from './exportFonts';
 import {
   createPageGeometry,
   createGeometryResolver,
@@ -98,8 +98,10 @@ export interface ExportInput {
   formData?: FormDataRecord;
   /** Whether to lock and flatten form fields into static page content on export (F5). */
   flatten?: boolean;
-  /** Custom Unicode fonts for non-WinAnsi field values and annotations. */
-  exportFonts?: ExportFontConfig[];
+  /** Custom Unicode fonts (or `{ fonts, useDefaultFonts }`) for non-WinAnsi field values and annotations. */
+  exportFonts?: ExportFontsOption;
+  /** Default font size in points (or `'auto'`) used when a field has no explicit `fontSize`. */
+  defaultFontSize?: number | 'auto';
   /** Default date display format applied to `datetime` fields on export. */
   dateDisplayFormat?: string;
 }
@@ -117,8 +119,10 @@ export interface ExportOptions {
   onWarnings?: (warnings: ExportWarning[]) => void;
   /** Invoked when duplicate field names were renamed during export. */
   onRenames?: (renames: FieldRename[]) => void;
-  /** Custom Unicode fonts for non-WinAnsi field values and annotations. */
-  exportFonts?: ExportFontConfig[];
+  /** Custom Unicode fonts (or `{ fonts, useDefaultFonts }`) for non-WinAnsi field values and annotations. */
+  exportFonts?: ExportFontsOption;
+  /** Default font size in points (or `'auto'`) used when a field has no explicit `fontSize`. */
+  defaultFontSize?: number | 'auto';
   /** Default date display format applied to `datetime` fields on export. */
   dateDisplayFormat?: string;
 }
@@ -747,7 +751,8 @@ export async function buildPdfBytesWithReport(input: ExportInput, options: Expor
   try {
     helveticaFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
   } catch {}
-  const fontResolver = new ExportFontResolver(pdfDoc, helveticaFont, options.exportFonts ?? input.exportFonts ?? []);
+  const fontResolver = new ExportFontResolver(pdfDoc, helveticaFont, options.exportFonts ?? input.exportFonts);
+  const resolvedDefaultFontSize = options.defaultFontSize ?? input.defaultFontSize;
 
   let resolveGeometry = input.getPageGeometry;
   let geometryTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
@@ -852,7 +857,7 @@ export async function buildPdfBytesWithReport(input: ExportInput, options: Expor
                 ? String(filledVal)
                 : '';
             const textFont = await fontResolver.resolveFontForText(rawText, fieldName);
-            const fitted = computeFittedFontSize(rawText, w, h, field.fontSize, textFont, false);
+            const fitted = computeFittedFontSize(rawText, w, h, field.fontSize ?? resolvedDefaultFontSize, textFont, false);
             if (fitted.truncated) {
               warnings.push({ field: fieldName, code: 'text_truncated', reason: `Value in "${fieldName}" exceeded the field width.` });
             }
@@ -871,7 +876,7 @@ export async function buildPdfBytesWithReport(input: ExportInput, options: Expor
           } else if (field.type === 'textarea') {
             const rawText = filledVal !== undefined && filledVal !== null && filledVal !== '' ? String(filledVal) : '';
             const textFont = await fontResolver.resolveFontForText(rawText, fieldName);
-            const fitted = computeFittedFontSize(rawText, w, h, field.fontSize, textFont, true);
+            const fitted = computeFittedFontSize(rawText, w, h, field.fontSize ?? resolvedDefaultFontSize, textFont, true);
             if (typeof existingField.enableMultiline === 'function') existingField.enableMultiline();
             if (typeof existingField.setFontSize === 'function') {
               try { existingField.setFontSize(fitted.fontSize); } catch {}
@@ -937,7 +942,7 @@ export async function buildPdfBytesWithReport(input: ExportInput, options: Expor
               ? String(filledVal)
               : '';
           const textFont = await fontResolver.resolveFontForText(textVal, fieldName);
-          const fitted = computeFittedFontSize(textVal, w, h, field.fontSize, textFont, isMultiline);
+          const fitted = computeFittedFontSize(textVal, w, h, field.fontSize ?? resolvedDefaultFontSize, textFont, isMultiline);
           if (fitted.truncated) {
             warnings.push({ field: fieldName, code: 'text_truncated', reason: `Value in "${fieldName}" exceeded the field width.` });
           }

@@ -28,7 +28,7 @@ export { ViewerBus } from './core/eventBus';
 export type { BusListener } from './core/eventBus';
 export { buildPdfBytes, buildPdfBytesWithReport, MAX_EXPORT_BYTES } from './core/export';
 export type { ExportInput, ExportOptions, ExportWarning, ExportReport, FieldRename } from './core/export';
-export type { ExportFontConfig } from './core/exportFonts';
+export type { ExportFontConfig, ExportFontsOption } from './core/exportFonts';
 export type {
   WebViewerOptions,
   Redaction,

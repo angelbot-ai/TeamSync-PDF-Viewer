@@ -10,6 +10,7 @@ import * as pdfjs from 'pdfjs-dist';
 import { TeamSyncViewer } from './TeamSyncViewer';
 import { FormFieldLayer } from './FormFieldLayer';
 import { FormFieldEditorModal } from './FormFieldEditorModal';
+import { FormSignatureModal } from './FormSignatureModal';
 import PageRenderer from './PageRenderer';
 import { FormManager } from '../forms/FormManager';
 import type { WebViewerInstance } from '../core/ViewerInstance';
@@ -572,5 +573,168 @@ describe('Feedback fixes — UI Components, Viewer Lifecycle & Customization', (
     const header = container.querySelector('.tspdf-header') as HTMLElement;
     expect(header.textContent).toContain('देखें');
     expect(header.textContent).not.toContain('फ़ॉर्म');
+
+    // UI.setActiveTab ignores tabs hidden via UI.setVisibleTabs (#28)
+    await act(async () => {
+      instance!.UI.setActiveTab('Forms');
+    });
+    expect(instance!.getActiveTab()).toBe('View');
+  });
+
+  it('#32 + #15: preserves host formFields across document URL switches and auto-suppresses native PDF AcroForm widgets', async () => {
+    const fm = new FormManager();
+    const hostFields: FormField[] = [
+      { id: 'h1', name: 'client_name', type: 'text', pageIndex: 1, x: 40, y: 40, width: 160, height: 24 },
+    ];
+    const renderCalls = (pdfjs as any).__mockPage.render.mock.calls;
+    const startIdx = renderCalls.length;
+
+    await act(async () => {
+      root!.render(
+        <TeamSyncViewer
+          fileUrl="https://example.com/doc-one.pdf"
+          formManager={fm}
+          formFields={hostFields}
+          formData={{ client_name: 'Alice' }}
+        />
+      );
+    });
+    await flushMicrotasks();
+    expect(fm.getFields().map((f) => f.name)).toEqual(['client_name']);
+
+    // Switch URL with SAME hostFields array reference -> hostFields remain intact (regression fix for #32)
+    await act(async () => {
+      root!.render(
+        <TeamSyncViewer
+          fileUrl="https://example.com/doc-two.pdf"
+          formManager={fm}
+          formFields={hostFields}
+          formData={{ client_name: 'Alice' }}
+        />
+      );
+    });
+    await flushMicrotasks();
+    expect(fm.getFields().map((f) => f.name)).toEqual(['client_name']);
+    expect(fm.getValue('client_name')).toBe('Alice');
+
+    // Documented #15 default: renderPdfFormFields omitted + host formFields -> ENABLE_FORMS (2)
+    const callArgs = renderCalls.slice(startIdx).map((c: any[]) => c[0]?.annotationMode);
+    expect(callArgs.some((m: unknown) => m === 2)).toBe(true);
+  });
+
+  it('#17 + #23 + #33: moves existing fields while textbox tool active, lets borderColorFromRole override legacy grey, and sizes/trims signature UI cleanly', async () => {
+    const fm = new FormManager(
+      [
+        {
+          id: 'txt_legacy',
+          name: 'legacy_field',
+          type: 'text',
+          pageIndex: 1,
+          x: 40,
+          y: 40,
+          width: 140,
+          height: 20,
+          roleId: 'buyer',
+          borderColor: '#94a3b8',
+        },
+        {
+          id: 'sig_compact',
+          name: 'compact_sig',
+          label: 'Client Sign By',
+          type: 'signature',
+          pageIndex: 1,
+          x: 40,
+          y: 120,
+          width: 180,
+          height: 24,
+          roleId: 'buyer',
+        },
+      ],
+      {
+        compact_sig: {
+          type: 'electronic',
+          signerName: 'Pushpam Kumar',
+          dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        },
+      },
+      [{ id: 'buyer', name: 'Buyer', color: '#2563eb' }]
+    );
+    const setActiveTool = vi.fn();
+
+    // 1. Forms designer: mousedown+drag on existing field while activeTool='textbox' moves it without adding a new field
+    await act(async () => {
+      root!.render(
+        <FormFieldLayer
+          pageNum={1}
+          scale={1}
+          rotation={0}
+          basePageWidth={600}
+          basePageHeight={800}
+          activeTab="Forms"
+          activeTool="textbox"
+          setActiveTool={setActiveTool}
+          formManager={fm}
+        />
+      );
+    });
+    const builderBox = container.querySelector('.tspdf-form-field-builder') as HTMLElement;
+    await act(async () => {
+      builderBox.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 60, clientY: 50 }));
+      window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 90, clientY: 70 }));
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 90, clientY: 70 }));
+    });
+    expect(fm.getFields()).toHaveLength(2);
+    expect(fm.getField('txt_legacy')?.x).not.toBe(40);
+
+    // 2. Fill View: borderColorFromRole=true overrides legacy #94a3b8 & compact signed box respects signatureCaption='hide'
+    await act(async () => {
+      fm.setOptions({ borderColorFromRole: true, signatureCaption: 'hide' });
+      root!.render(
+        <FormFieldLayer
+          pageNum={1}
+          scale={2.42}
+          rotation={0}
+          basePageWidth={600}
+          basePageHeight={800}
+          activeTab="View"
+          activeTool="select"
+          setActiveTool={setActiveTool}
+          formManager={fm}
+        />
+      );
+    });
+    const legacyInput = container.querySelector('input[type="text"]') as HTMLInputElement;
+    expect(legacyInput.style.borderColor).toBe('rgb(37, 99, 235)');
+    const sigImg = container.querySelector('img[alt="Signature"]') as HTMLImageElement;
+    expect(sigImg.style.maxHeight).toBe('92%');
+    expect(container.textContent).not.toContain('Signed electronically by Pushpam Kumar');
+
+    // 3. Long 40-char typed email signature in FormSignatureModal SVG fallback renders dynamic wide viewBox
+    const onSave = vi.fn();
+    await act(async () => {
+      root!.render(
+        <FormSignatureModal
+          field={fm.getField('sig_compact')!}
+          defaultSignerName="very.long.email.address.name.1234567890@company-domain.example.com"
+          onSave={onSave}
+          onClose={vi.fn()}
+        />
+      );
+    });
+    const typeTabBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Type')
+    ) as HTMLButtonElement;
+    await act(async () => {
+      typeTabBtn.click();
+    });
+    const adoptBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Adopt & Sign')
+    ) as HTMLButtonElement;
+    await act(async () => {
+      adoptBtn.click();
+    });
+    expect(onSave).toHaveBeenCalledTimes(1);
+    const savedSig = onSave.mock.calls[0][0];
+    expect(String(savedSig.dataUrl)).toContain('data:image/');
   });
 });

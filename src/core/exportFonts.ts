@@ -16,16 +16,42 @@ export interface ExportFontConfig {
   url?: string;
 }
 
+export type ExportFontsOption =
+  | ExportFontConfig[]
+  | {
+      /** Host-supplied Unicode fonts tried in order before any fallback CDN fonts. */
+      fonts?: ExportFontConfig[];
+      /** Set `false` to disable fetching built-in CDN fallback fonts (default `true`). */
+      useDefaultFonts?: boolean;
+    };
+
+// Pinned to an immutable commit in notofonts/noto-fonts so CDN bytes cannot shift unexpectedly.
+const NOTO_FONTS_PINNED_COMMIT = 'ffebf8c1ee449e544955a7e813c54f9b73848eac';
+
 export const DEFAULT_UNICODE_FONT_URLS: Array<{ scripts: string[]; url: string }> = [
   {
     scripts: ['latin', 'symbols'],
-    url: 'https://cdn.jsdelivr.net/gh/notofonts/noto-fonts@main/hinted/ttf/NotoSans/NotoSans-Regular.ttf',
+    url: `https://cdn.jsdelivr.net/gh/notofonts/noto-fonts@${NOTO_FONTS_PINNED_COMMIT}/hinted/ttf/NotoSans/NotoSans-Regular.ttf`,
   },
   {
     scripts: ['devanagari'],
-    url: 'https://cdn.jsdelivr.net/gh/notofonts/noto-fonts@main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf',
+    url: `https://cdn.jsdelivr.net/gh/notofonts/noto-fonts@${NOTO_FONTS_PINNED_COMMIT}/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf`,
   },
 ];
+
+export function normalizeExportFontsOption(option?: ExportFontsOption): {
+  fonts: ExportFontConfig[];
+  useDefaultFonts: boolean;
+} {
+  if (!option) return { fonts: [], useDefaultFonts: true };
+  if (Array.isArray(option)) return { fonts: option, useDefaultFonts: true };
+  return {
+    fonts: Array.isArray(option.fonts) ? option.fonts : [],
+    useDefaultFonts: option.useDefaultFonts !== false,
+  };
+}
+
+const FONT_FETCH_TIMEOUT_MS = 8000;
 
 const fetchedFontCache = new Map<string, Promise<Uint8Array | null>>();
 
@@ -112,57 +138,60 @@ export function fontSupportsText(font: PDFFont, text: string): boolean {
 
 async function fetchFontBytes(url: string): Promise<Uint8Array | null> {
   if (!fetchedFontCache.has(url)) {
-    fetchedFontCache.set(
-      url,
-      (async () => {
-        try {
-          if (typeof fetch !== 'function') return null;
-          const res = await fetch(url);
-          if (!res.ok) return null;
-          const buf = await res.arrayBuffer();
-          return new Uint8Array(buf);
-        } catch {
-          return null;
-        }
-      })()
-    );
+    const req = (async () => {
+      try {
+        if (typeof fetch !== 'function') return null;
+        const signal =
+          typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+            ? AbortSignal.timeout(FONT_FETCH_TIMEOUT_MS)
+            : undefined;
+        const res = await fetch(url, signal ? { signal } : undefined);
+        if (!res.ok) return null;
+        const buf = await res.arrayBuffer();
+        return new Uint8Array(buf);
+      } catch {
+        return null;
+      }
+    })();
+    fetchedFontCache.set(url, req);
   }
-  return fetchedFontCache.get(url)!;
+  const bytes = await fetchedFontCache.get(url)!;
+  if (!bytes) fetchedFontCache.delete(url);
+  return bytes;
 }
 
 export class ExportFontResolver {
   private unicodeFonts: PDFFont[] = [];
-  private loaded = false;
+  private candidates: ExportFontConfig[];
+  private nextCandidateIdx = 0;
   private fontkitRegistered = false;
-  private configs: ExportFontConfig[];
   private pdfDoc: PDFDocument;
   private helvetica: PDFFont | null;
 
-  constructor(pdfDoc: PDFDocument, helvetica: PDFFont | null, configs: ExportFontConfig[] = []) {
+  constructor(pdfDoc: PDFDocument, helvetica: PDFFont | null, option?: ExportFontsOption) {
     this.pdfDoc = pdfDoc;
     this.helvetica = helvetica;
-    this.configs = configs;
+    const { fonts, useDefaultFonts } = normalizeExportFontsOption(option);
+    this.candidates = useDefaultFonts
+      ? [...fonts, ...DEFAULT_UNICODE_FONT_URLS.map((d) => ({ url: d.url, scripts: d.scripts }))]
+      : [...fonts];
   }
 
-  private async ensureUnicodeFontsLoaded(): Promise<void> {
-    if (this.loaded) return;
-    this.loaded = true;
-
-    if (!this.fontkitRegistered) {
-      try {
-        this.pdfDoc.registerFontkit(createPdfLibFontkit());
-        this.fontkitRegistered = true;
-      } catch {
-        return;
-      }
+  private ensureFontkit(): boolean {
+    if (this.fontkitRegistered) return true;
+    try {
+      this.pdfDoc.registerFontkit(createPdfLibFontkit());
+      this.fontkitRegistered = true;
+      return true;
+    } catch {
+      return false;
     }
+  }
 
-    const candidates: ExportFontConfig[] = [
-      ...this.configs,
-      ...DEFAULT_UNICODE_FONT_URLS.map((d) => ({ url: d.url, scripts: d.scripts })),
-    ];
-
-    for (const cfg of candidates) {
+  private async loadNextCandidate(): Promise<PDFFont | null> {
+    if (!this.ensureFontkit()) return null;
+    while (this.nextCandidateIdx < this.candidates.length) {
+      const cfg = this.candidates[this.nextCandidateIdx++];
       let bytes: Uint8Array | null = null;
       if (cfg.bytes) {
         bytes = cfg.bytes instanceof Uint8Array ? cfg.bytes : new Uint8Array(cfg.bytes);
@@ -173,26 +202,34 @@ export class ExportFontResolver {
       try {
         const embedded = await this.pdfDoc.embedFont(bytes, { subset: true });
         this.unicodeFonts.push(embedded);
+        return embedded;
       } catch {
-        // Ignore unusable candidate and continue
+        // Ignore unusable candidate and continue to next font
       }
     }
+    return null;
   }
 
   /**
    * Resolves a font capable of encoding `text`. Uses Helvetica when WinAnsi succeeds; otherwise
-   * lazily loads and embeds custom / default Unicode fonts and checks glyph coverage.
+   * loads candidates lazily in order (host fonts first, defaults only if enabled and still needed),
+   * stopping on the first font that covers `text` so unnecessary CDN requests never fire.
    */
   async resolveFontForText(text: string, fieldName: string): Promise<PDFFont | null> {
     if (!text || canWinAnsiEncode(this.helvetica, text)) {
       return this.helvetica;
     }
 
-    await this.ensureUnicodeFontsLoaded();
-
     for (const font of this.unicodeFonts) {
       if (fontSupportsText(font, text)) {
         return font;
+      }
+    }
+
+    while (this.nextCandidateIdx < this.candidates.length) {
+      const loaded = await this.loadNextCandidate();
+      if (loaded && fontSupportsText(loaded, text)) {
+        return loaded;
       }
     }
 

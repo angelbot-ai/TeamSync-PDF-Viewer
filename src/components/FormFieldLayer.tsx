@@ -319,7 +319,7 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
   }, [handleMouseMove, handleMouseUp]);
 
   const handleStartMove = (field: FormField, e: React.MouseEvent) => {
-    if (activeTab !== 'Forms' || activeTool !== 'select') return;
+    if (activeTab !== 'Forms') return;
     e.stopPropagation();
     setSelectedFieldId(field.id);
     const pt = getPdfCoordinates(e);
@@ -586,14 +586,18 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                 )}
               </div>
 
-              {/* 'Sign Here' Arrow Flag Tag on Signature Placeholders (Builder Mode) */}
-              {(field.type === 'signature' || field.type === 'digital_signature') && (
+              {/* 'Sign Here' Arrow Flag Tag on Signature Placeholders (Builder Mode — unified compact height & single line) */}
+              {(field.type === 'signature' || field.type === 'digital_signature') && options.fieldTags !== 'none' && (() => {
+                const designerTagBottom = rot.y * scale < 22 ? { top: 'calc(100% + 2px)' } : { bottom: 'calc(100% + 2px)' };
+                const designerTagFontPx = Math.min(11, Math.max(8, 9 * scale));
+                return (
                 <div
+                  className="tspdf-field-tag"
                   style={{
                     position: 'absolute',
-                    top: '-20px',
+                    ...designerTagBottom,
                     left: '0px',
-                    display: 'flex',
+                    display: 'inline-flex',
                     alignItems: 'center',
                     zIndex: 32,
                     userSelect: 'none',
@@ -605,7 +609,7 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                     style={{
                       backgroundColor: fieldColor,
                       color: '#ffffff',
-                      fontSize: `${Math.max(9, 9.5 * scale)}px`,
+                      fontSize: `${designerTagFontPx}px`,
                       fontWeight: 700,
                       padding: '2px 7px',
                       borderRadius: '3px 0 0 0',
@@ -614,10 +618,11 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                       gap: '4px',
                       letterSpacing: '0.3px',
                       lineHeight: 1.2,
+                      maxWidth: `${Math.max(120, Math.min(280, rot.width * scale * 1.5))}px`,
                     }}
                   >
-                    <span>
-                      ✍️ {field.signTagText || (field.type === 'digital_signature' ? 'DIGITAL SIGN' : 'SIGN HERE')}
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      ✍️ {field.signTagText || (field.type === 'digital_signature' ? labels.digitalSign : labels.signHere)}
                       {role ? ` (${role.name})` : ''}
                     </span>
                   </div>
@@ -632,35 +637,57 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                     }}
                   />
                 </div>
-              )}
+                );
+              })()}
 
-              {/* Signature Baseline inside Builder Box */}
-              {(field.type === 'signature' || field.type === 'digital_signature') && (
+              {/* Signature Baseline inside Builder Box (sized proportionally to box height) */}
+              {(field.type === 'signature' || field.type === 'digital_signature') && (() => {
+                const designerBoxH = rot.height * scale;
+                const designerBoxW = rot.width * scale;
+                const designerSigFont = Math.max(7, Math.min(11.5 * scale, designerBoxH * 0.42));
+                return (
                 <div
                   style={{
                     flex: 1,
                     display: 'flex',
                     flexDirection: 'column',
-                    justifyContent: 'flex-end',
-                    padding: '2px 4px 4px 4px',
+                    justifyContent: 'center',
+                    padding: '1px 4px',
+                    minHeight: 0,
+                    overflow: 'hidden',
                   }}
                 >
                   <div
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      gap: '6px',
+                      gap: '4px',
                       borderBottom: `1.5px dashed ${fieldColor}88`,
-                      paddingBottom: '2px',
+                      paddingBottom: '1px',
+                      minWidth: 0,
                     }}
                   >
-                    <span style={{ fontSize: '13px', fontWeight: 'bold', color: fieldColor }}>✕</span>
-                    <span style={{ fontSize: `${Math.max(9, 10 * scale)}px`, color: '#64748b' }}>
-                      {field.type === 'digital_signature' ? 'Digital Signature Placeholder' : 'E-Signature Placeholder'}
+                    <span style={{ fontSize: `${designerSigFont}px`, fontWeight: 'bold', color: fieldColor, lineHeight: 1, flexShrink: 0 }}>✕</span>
+                    <span
+                      style={{
+                        fontSize: `${designerSigFont}px`,
+                        lineHeight: 1.1,
+                        color: '#64748b',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {designerBoxW < 140
+                        ? labels.clickToSign
+                        : field.type === 'digital_signature'
+                        ? 'Digital Signature Placeholder'
+                        : 'E-Signature Placeholder'}
                     </span>
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {/* Quick floating action bar when selected */}
               {isSelected && (
@@ -719,7 +746,7 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                       }}
                       title="Assign this field to a role"
                     >
-                      <option value="">Anyone</option>
+                      <option value="">{labels.anyone}</option>
                       {roles.map((r) => (
                         <option key={r.id} value={r.id}>
                           {r.name}
@@ -875,6 +902,8 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
         const resolvedPartyColor = options.borderColorFromRole !== false ? role?.color : undefined;
         const effectiveBorderColor = isAssignedToOther
           ? '#cbd5e1'
+          : options.borderColorFromRole === true
+          ? (role?.color || field.borderColor || '#94a3b8')
           : (field.borderColor || resolvedPartyColor || '#94a3b8');
 
         const effectiveBorderWidth = field.borderWidth ?? options.fieldBorderWidth ?? 1.5;
@@ -1563,24 +1592,30 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                 title={isReadOnly ? lockedTitle : isSigned ? 'Click to view or change signature' : 'Click to sign'}
               >
                 {isSigned && sigVal ? (
-                  /* SIGNED STATE */
-                  sigVal.type === 'digital' || field.type === 'digital_signature' ? (
+                  /* SIGNED STATE (sized proportionally to box height) */
+                  sigVal.type === 'digital' || field.type === 'digital_signature' ? (() => {
+                    const boxPxH = rot.height * scale;
+                    const sealSize = Math.max(12, Math.min(26 * scale, boxPxH * 0.68));
+                    const titlePx = Math.max(7, Math.min(11 * scale, boxPxH * 0.34));
+                    const subPx = Math.max(6.5, Math.min(9 * scale, boxPxH * 0.24));
+                    return (
                     /* Digital Certificate Seal */
                     <div
                       style={{
                         display: 'flex',
                         alignItems: 'center',
-                        gap: `${6 * scale}px`,
+                        gap: `${Math.max(3, 6 * scale)}px`,
                         width: '100%',
                         height: '100%',
                         padding: '1px 2px',
                         boxSizing: 'border-box',
+                        overflow: 'hidden',
                       }}
                     >
                       <div
                         style={{
-                          width: `${26 * scale}px`,
-                          height: `${26 * scale}px`,
+                          width: `${sealSize}px`,
+                          height: `${sealSize}px`,
                           borderRadius: '50%',
                           backgroundColor: '#0284c7',
                           display: 'flex',
@@ -1590,12 +1625,12 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                           flexShrink: 0,
                         }}
                       >
-                        <ShieldCheck size={Math.max(13, 15 * scale)} />
+                        <ShieldCheck size={Math.max(8, Math.round(sealSize * 0.58))} />
                       </div>
-                      <div style={{ flex: 1, minWidth: 0, overflow: 'hidden', lineHeight: 1.25 }}>
+                      <div style={{ flex: 1, minWidth: 0, overflow: 'hidden', lineHeight: 1.15 }}>
                         <div
                           style={{
-                            fontSize: `${Math.max(9.5, 11 * scale)}px`,
+                            fontSize: `${titlePx}px`,
                             fontWeight: 700,
                             color: '#0f172a',
                             whiteSpace: 'nowrap',
@@ -1605,22 +1640,24 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                         >
                           {field.label ? `${field.label}: ` : ''}Digitally signed by {sigVal.signerName || 'Authorized Signer'}
                         </div>
-                        <div
-                          style={{
-                            fontSize: `${Math.max(8, 9 * scale)}px`,
-                            color: '#475569',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                          }}
-                        >
-                          {sigVal.timestamp ? new Date(sigVal.timestamp).toLocaleString('en-GB') : 'Verified'}{' '}
-                          {sigVal.reason ? `· ${sigVal.reason}` : ''}
-                        </div>
-                        {sigVal.certificateHash && (
+                        {boxPxH >= 24 && (
                           <div
                             style={{
-                              fontSize: `${Math.max(7, 8 * scale)}px`,
+                              fontSize: `${subPx}px`,
+                              color: '#475569',
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            {sigVal.timestamp ? new Date(sigVal.timestamp).toLocaleString('en-GB') : 'Verified'}{' '}
+                            {sigVal.reason ? `· ${sigVal.reason}` : ''}
+                          </div>
+                        )}
+                        {sigVal.certificateHash && boxPxH >= 38 && (
+                          <div
+                            style={{
+                              fontSize: `${Math.max(6.5, Math.min(8 * scale, subPx * 0.9))}px`,
                               color: '#0369a1',
                               fontFamily: 'monospace',
                               whiteSpace: 'nowrap',
@@ -1633,7 +1670,16 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                         )}
                       </div>
                     </div>
-                  ) : (
+                    );
+                  })() : (() => {
+                    const boxPxH = rot.height * scale;
+                    const showCaption = Boolean(
+                      sigVal.signerName &&
+                        (options.signatureCaption === 'show' ||
+                          (options.signatureCaption !== 'hide' && boxPxH >= 42))
+                    );
+                    const safeSigSrc = sanitizeImageUrl(sigVal.dataUrl || (sigVal as any).imageUrl);
+                    return (
                     /* Electronic Signature Image */
                     <div
                       style={{
@@ -1646,38 +1692,65 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                         overflow: 'hidden',
                       }}
                     >
-                      {sanitizeImageUrl(sigVal.dataUrl || (sigVal as any).imageUrl) ? (
+                      {safeSigSrc ? (
                         <img
-                          src={sanitizeImageUrl(sigVal.dataUrl || (sigVal as any).imageUrl)}
+                          src={safeSigSrc}
                           alt="Signature"
                           style={{
-                            maxHeight: '75%',
-                            maxWidth: '92%',
+                            maxHeight: showCaption ? '80%' : '92%',
+                            maxWidth: '94%',
                             objectFit: 'contain',
                             display: 'block',
                           }}
                         />
                       ) : (
-                        <span style={{ fontSize: `${Math.max(12, 15 * scale)}px`, fontFamily: 'cursive', color: effectiveTextColor }}>
-                          {sigVal.signerName || 'Signed'}
-                        </span>
-                      )}
-                      {sigVal.signerName && (
                         <span
                           style={{
-                            fontSize: `${Math.max(7.5, 8.5 * scale)}px`,
-                            color: '#64748b',
-                            lineHeight: 1,
+                            fontSize: `${Math.max(9, Math.min(18 * scale, boxPxH * 0.55))}px`,
+                            fontFamily: 'cursive',
+                            color: effectiveTextColor,
                             whiteSpace: 'nowrap',
-                            marginTop: '2px',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            maxWidth: '100%',
+                          }}
+                        >
+                          {sigVal.signerName || labels.signed}
+                        </span>
+                      )}
+                      {showCaption && sigVal.signerName && (
+                        <span
+                          style={{
+                            fontSize: `${Math.max(7, Math.min(8.5, boxPxH * 0.16))}px`,
+                            color: '#64748b',
+                            lineHeight: 1.05,
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            maxWidth: '100%',
+                            marginTop: '1px',
                           }}
                         >
                           Signed electronically by {sigVal.signerName}{field.label ? ` · ${field.label}` : ''}
                         </span>
                       )}
                     </div>
-                  )
-                ) : (
+                    );
+                  })()
+                ) : (() => {
+                  const boxPxH = rot.height * scale;
+                  const boxPxW = rot.width * scale;
+                  const promptFontPx = Math.max(7, Math.min(11.5 * scale, boxPxH * 0.42));
+                  const iconPx = Math.max(8, Math.min(13 * scale, boxPxH * 0.5));
+                  const isDefaultClickPrompt = labels.clickToSign === 'Click to sign';
+                  const fullActionText = isDefaultClickPrompt
+                    ? `${labels.clickToSign} ${field.type === 'digital_signature' ? 'digitally' : 'electronically'}`
+                    : labels.clickToSign;
+                  const fullText = isAssignedToOther
+                    ? `Assigned to ${role ? role.name : 'other role'}`
+                    : `${fullActionText}${field.label && boxPxW >= 180 ? ` (${field.label})` : ''}`;
+                  const promptText = !isAssignedToOther && boxPxW < 140 ? labels.clickToSign : fullText;
+                  return (
                   /* UNSIGNED PLACEHOLDER STATE */
                   <div
                     style={{
@@ -1688,48 +1761,57 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                       justifyContent: 'center',
                       alignItems: 'center',
                       position: 'relative',
+                      overflow: 'hidden',
                     }}
                   >
                     {/* Baseline indicator */}
                     <div
                       style={{
                         position: 'absolute',
-                        left: '6px',
-                        right: '6px',
-                        bottom: `${5 * scale}px`,
+                        left: '4px',
+                        right: '4px',
+                        bottom: `${Math.max(1, Math.min(5 * scale, boxPxH * 0.12))}px`,
                         borderBottom: `1.5px dashed ${fieldColor}66`,
                         display: 'flex',
                         alignItems: 'center',
                       }}
                     >
-                      <span style={{ fontSize: `${Math.max(9, 11 * scale)}px`, color: fieldColor, fontWeight: 'bold' }}>✕</span>
+                      <span style={{ fontSize: `${promptFontPx}px`, lineHeight: 1, color: fieldColor, fontWeight: 'bold' }}>✕</span>
                     </div>
 
                     <div
                       style={{
                         display: 'flex',
                         alignItems: 'center',
-                        gap: `${5 * scale}px`,
+                        justifyContent: 'center',
+                        gap: `${Math.max(3, 5 * scale)}px`,
                         color: isAssignedToOther ? '#94a3b8' : fieldColor,
-                        fontSize: `${Math.max(9.5, 11 * scale)}px`,
+                        fontSize: `${promptFontPx}px`,
+                        lineHeight: 1.1,
                         fontWeight: 600,
                         zIndex: 2,
+                        maxWidth: '94%',
+                        overflow: 'hidden',
                       }}
                     >
                       {field.type === 'digital_signature' ? (
-                        <ShieldCheck size={Math.max(12, 14 * scale)} />
+                        <ShieldCheck size={iconPx} style={{ flexShrink: 0 }} />
                       ) : (
-                        <PenTool size={Math.max(12, 14 * scale)} />
+                        <PenTool size={iconPx} style={{ flexShrink: 0 }} />
                       )}
-                      <span>
-                        {isAssignedToOther
-                          ? `Assigned to ${role ? role.name : 'other role'}`
-                          : `Click to sign ${field.type === 'digital_signature' ? 'digitally' : 'electronically'}`}
-                        {field.label && <span style={{ opacity: 0.85, fontWeight: 500 }}> ({field.label})</span>}
+                      <span
+                        style={{
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {promptText}
                       </span>
                     </div>
                   </div>
-                )}
+                  );
+                })()}
               </div>
             )}
 

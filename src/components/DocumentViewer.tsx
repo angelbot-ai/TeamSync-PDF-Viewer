@@ -723,7 +723,22 @@ export default function DocumentViewer({
     activeToolRef.current = activeTool;
   }, [activeTool]);
 
-  useBusEvent<{ tool: ToolMode }>('action-set-tool', (d) => selectTool(d?.tool ?? null));
+  useBusEvent<{ tool: ToolMode }>('action-set-tool', (d) => {
+    const requested = d?.tool ?? null;
+    if (requested === null || requested === 'select' || requested === 'pan') {
+      if (requested && isToolDisabled(requested)) return;
+      selectTool(requested);
+      return;
+    }
+    if (isToolDisabled(requested)) return;
+    if (requested === 'signature') {
+      selectTool(requested);
+      return;
+    }
+    if (permissions?.canAddAnnotations === false) return;
+    if (annotationTools && !annotationTools.includes(requested as AnnotationToolName)) return;
+    selectTool(requested);
+  });
 
   useEffect(() => {
     const handleSelection = () => {
@@ -2394,7 +2409,7 @@ export default function DocumentViewer({
                   cursor: 'pointer'
                 }}
               >
-                Cancel
+                {labels.cancel}
               </button>
               <button
                 onClick={() => {

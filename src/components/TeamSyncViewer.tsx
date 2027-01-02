@@ -159,7 +159,7 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
     initialFormData,
     onTabChanged: _onTabChanged,
     formMode,
-    ingestPdfFields: _ingestPdfFields = 'auto',
+    ingestPdfFields = 'auto',
     renderPdfFormFields,
     tabs: propTabs,
     annotationTools: propAnnotationTools,
@@ -250,7 +250,7 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
     annotationManager.setFormManager(formManager);
   }, [annotationManager, formManager]);
 
-  // Sync formFields / formData refs before the document-switch effect resets them on docUrl change
+  // Reset document-scoped fields on URL switch while immediately re-applying host-supplied formFields/formData (#7 + #32).
   const prevFieldsJsonRef = useRef<string>('');
   const prevDataJsonRef = useRef<string>('');
   const prevDocIdentityRef = useRef<{ url?: string; nonce: number }>({ url: docUrl, nonce: loadNonce });
@@ -262,6 +262,16 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
     formManager.clearForDocumentSwitch([], {});
     prevFieldsJsonRef.current = '';
     prevDataJsonRef.current = '';
+    const hostFields = latest.current.formFields;
+    if (hostFields) {
+      prevFieldsJsonRef.current = JSON.stringify(hostFields);
+      formManager.setFields(hostFields, false);
+    }
+    const hostData = latest.current.formData;
+    if (hostData) {
+      prevDataJsonRef.current = JSON.stringify(hostData);
+      formManager.setValues(hostData, { force: true });
+    }
   }, [formManager, docUrl, loadNonce]);
 
   // Sync formFields when passed as prop (F19: deep equality check & no undo history for prop sync)
@@ -575,6 +585,8 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
   const pdfDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
   const activeIngestionRef = useRef<{ cancel: () => void } | null>(null);
   const pageRef = useRef({ current: 1, count: 0 });
+  const activeTabRef = useRef(activeTab);
+  const runtimeVisibleTabsRef = useRef(runtimeVisibleTabs);
   const docUrlRef = useRef(docUrl);
   // The docUrl pdfDocRef was loaded for: pdfDocRef keeps the previous document until the next one loads.
   const pdfDocUrlRef = useRef<string | undefined>(undefined);
@@ -593,12 +605,11 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
     latest.current.onTransientHighlightsChange?.(highlights);
   }, []);
 
-  const activeTabRef = useRef(activeTab);
-
   useEffect(() => {
     latest.current = props;
     transientHighlightsRef.current = transientHighlights;
     activeTabRef.current = activeTab;
+    runtimeVisibleTabsRef.current = runtimeVisibleTabs;
     docUrlRef.current = docUrl;
   });
 
@@ -622,7 +633,8 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
         setTransientHighlights,
         getActiveTab: () => activeTabRef.current,
         getFormMode: () => latest.current.formMode,
-        getExportFonts: () => latest.current.exportFonts ?? [],
+        getExportFonts: () => latest.current.exportFonts,
+        getDefaultFontSize: () => latest.current.formOptions?.defaultFontSize,
         getDateDisplayFormat: () => latest.current.formOptions?.dateDisplayFormat,
       },
       rootRef.current
@@ -741,6 +753,8 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
         if (d?.tab) {
           if (effectivePermissions.canAddAnnotations === false && d.tab === 'Annotate') return;
           if (effectivePermissions.canCreateForms === false && d.tab === 'Forms') return;
+          const visible = runtimeVisibleTabsRef.current;
+          if (visible && !visible.includes(d.tab as ViewerTabName)) return;
           handleSetActiveTab(d.tab);
         }
       }),
@@ -1123,9 +1137,10 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
     }
   };
 
-  // When `renderPdfFormFields` is omitted, default to suppression (false -> suppress native AcroForm widgets,
-  // matching pdf.js default / StaticForms behavior) only in static mode; otherwise let callers explicitly opt into `false`.
-  const effectiveRenderPdfFormFields = renderPdfFormFields ?? (staticForms ? true : true);
+  // When `renderPdfFormFields` is omitted, default to false whenever host supplies fields or sets `ingestPdfFields: 'never'`
+  // (outside `'static'` mode, which always shows the page's own AcroForm widgets).
+  const hostOwnsFields = ingestPdfFields === 'never' || Boolean(formFields) || Boolean(initialFormFields);
+  const effectiveRenderPdfFormFields = renderPdfFormFields ?? (staticForms ? true : !hostOwnsFields);
   const rootStyle = useMemo(
     () => ({ ...customizationValue.themeVars, ...style } as React.CSSProperties),
     [customizationValue.themeVars, style]

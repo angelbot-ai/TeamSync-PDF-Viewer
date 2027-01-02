@@ -9,6 +9,7 @@ import type { FormField, DateTimeFormat, FormRole, SignatureType } from '../form
 import { DEFAULT_ROLES } from '../forms/FormManager';
 import { generateSecureId } from '../annotations/ids';
 import { ViewerModalPortal } from './ViewerModalPortal';
+import { useViewerCustomization } from '../core/customization';
 
 interface FormFieldEditorModalProps {
   field: FormField;
@@ -53,6 +54,7 @@ export const FormFieldEditorModal: React.FC<FormFieldEditorModalProps> = ({
   onSave,
   onClose,
 }) => {
+  const { labels } = useViewerCustomization();
   const [activeTab, setActiveTab] = useState<'general' | 'style'>('general');
   const [addedRoles, setAddedRoles] = useState<FormRole[]>([]);
   const localRoles = React.useMemo(
@@ -91,7 +93,7 @@ export const FormFieldEditorModal: React.FC<FormFieldEditorModalProps> = ({
   const [textColor, setTextColor] = useState(field.textColor || '#0f172a');
   const [backgroundColor, setBackgroundColor] = useState(field.backgroundColor || '#ffffff');
   const [borderColor, setBorderColor] = useState<string>(field.borderColor || '');
-  const [borderWidth, setBorderWidth] = useState<number>(field.borderWidth || 1);
+  const [borderWidth, setBorderWidth] = useState<number | undefined>(field.borderWidth);
   const [borderRadius, setBorderRadius] = useState<number>(field.borderRadius ?? 3);
   const [fontFamily, setFontFamily] = useState(field.fontFamily || 'inherit');
   const [fontSize, setFontSize] = useState<number | 'auto'>(field.fontSize ?? 13);
@@ -234,7 +236,7 @@ export const FormFieldEditorModal: React.FC<FormFieldEditorModalProps> = ({
         >
           <div>
             <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 600, color: '#111827' }}>
-              Field Properties
+              {labels.fieldProperties}
             </h3>
             <span style={{ fontSize: '12px', color: '#6b7280', textTransform: 'capitalize' }}>
               Type: {field.type === 'checklist' ? 'Check List' : field.type === 'datetime' ? 'Date & Time' : field.type}
@@ -485,7 +487,7 @@ export const FormFieldEditorModal: React.FC<FormFieldEditorModalProps> = ({
                         padding: 0,
                       }}
                     >
-                      {isAddingRole ? 'Cancel' : '+ New Role'}
+                      {isAddingRole ? labels.cancel : labels.newRole}
                     </button>
                   )}
                 </div>
@@ -552,7 +554,7 @@ export const FormFieldEditorModal: React.FC<FormFieldEditorModalProps> = ({
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      Add Role
+                      {labels.addRole}
                     </button>
                   </div>
                 )}
@@ -577,7 +579,7 @@ export const FormFieldEditorModal: React.FC<FormFieldEditorModalProps> = ({
                     ...inputSurfaceStyle,
                   }}
                 >
-                  <option value="">-- Anyone / Unassigned --</option>
+                  <option value="">-- {labels.anyone} --</option>
                   {localRoles.map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.name} ({r.color})
@@ -1075,13 +1077,16 @@ export const FormFieldEditorModal: React.FC<FormFieldEditorModalProps> = ({
                     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '2px' }}>
                       <select
                         aria-label="Border Width"
-                        value={borderWidth}
-                        onChange={(e) => setBorderWidth(parseInt(e.target.value, 10))}
+                        value={borderWidth ?? ''}
+                        onChange={(e) => setBorderWidth(e.target.value ? parseInt(e.target.value, 10) : undefined)}
                         style={{ width: '100%', padding: '4px 6px', fontSize: '12px', border: '1px solid #d1d5db', borderRadius: '4px', ...inputSurfaceStyle }}
                       >
+                        <option value="">Width: Default</option>
                         <option value={1}>Width: 1px</option>
                         <option value={2}>Width: 2px</option>
                         <option value={3}>Width: 3px</option>
+                        <option value={4}>Width: 4px</option>
+                        <option value={5}>Width: 5px</option>
                       </select>
                     </div>
                     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '2px' }}>
@@ -1116,7 +1121,7 @@ export const FormFieldEditorModal: React.FC<FormFieldEditorModalProps> = ({
                     textAlign,
                     color: textColor,
                     backgroundColor: backgroundColor === 'transparent' ? '#ffffff' : backgroundColor,
-                    border: `${borderWidth}px solid ${resolvedPreviewBorderColor}`,
+                    border: `${borderWidth ?? 1}px solid ${resolvedPreviewBorderColor}`,
                     borderRadius: `${borderRadius}px`,
                     boxShadow: '0 1px 2px rgba(0, 0, 0, 0.05)',
                   }}
@@ -1154,7 +1159,7 @@ export const FormFieldEditorModal: React.FC<FormFieldEditorModalProps> = ({
               cursor: 'pointer',
             }}
           >
-            Cancel
+            {labels.cancel}
           </button>
           <button
             type="button"
@@ -1170,7 +1175,7 @@ export const FormFieldEditorModal: React.FC<FormFieldEditorModalProps> = ({
               cursor: 'pointer',
             }}
           >
-            Save Changes
+            {labels.saveChanges}
           </button>
         </div>
         </div>

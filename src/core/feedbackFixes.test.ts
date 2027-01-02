@@ -3,7 +3,7 @@
  * Independent regression tests for core PDF export, ingestion, form engine, date/checkbox normalization,
  * duplicate field handling, strict error reporting, and Unicode font embedding.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PDFDocument, PDFName, PDFDict, PDFRawStream } from 'pdf-lib';
@@ -14,7 +14,7 @@ import { FormManager } from '../forms/FormManager';
 import { normalizeCheckboxValue } from '../forms/valueUtils';
 import { normalizeDateTimeValue, formatDateTimeDisplay } from '../forms/dateUtils';
 import { AnnotationManager } from '../annotations/AnnotationManager';
-import { createPdfLibFontkit } from './exportFonts';
+import { DEFAULT_UNICODE_FONT_URLS, createPdfLibFontkit } from './exportFonts';
 import type { FormField } from '../forms/types';
 
 // 1x1 valid transparent PNG data URL
@@ -474,5 +474,58 @@ describe('Feedback fixes — Core Export, Ingestion, Normalization & Fonts', () 
     );
     expect(report.bytes.byteLength).toBeGreaterThan(0);
     expect(report.warnings.some((w) => w.code === 'field_bake_failed')).toBe(false);
+  });
+
+  it('#31 + #24: stops loading fonts at first host match (zero CDN fetches), supports useDefaultFonts=false, pins default URLs, and honors defaultFontSize', async () => {
+    // 1. Default CDN URLs are pinned to an immutable commit SHA (never @main)
+    expect(DEFAULT_UNICODE_FONT_URLS.every((f) => !f.url.includes('@main') && f.url.includes('@ffebf8c1ee449e544955a7e813c54f9b73848eac'))).toBe(true);
+
+    const blank = await createBlankPdf();
+    const fontPath = resolve(process.cwd(), 'node_modules/pdfjs-dist/standard_fonts/LiberationSans-Regular.ttf');
+    const fontBytes = new Uint8Array(readFileSync(fontPath));
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('CDN must not be called'));
+
+    const report = await buildPdfBytesWithReport(
+      {
+        getSourceBytes: async () => blank,
+        annotations: [],
+        redactions: [],
+        defaultFontSize: 10,
+        formFields: [
+          {
+            id: 'f_u',
+            name: 'payee',
+            type: 'text',
+            pageIndex: 1,
+            x: 50,
+            y: 100,
+            width: 240,
+            height: 24,
+          },
+        ],
+        formData: { payee: 'Čapek' },
+        exportFonts: [{ family: 'LiberationSans', bytes: fontBytes }],
+      },
+      { flatten: false }
+    );
+    expect(report.bytes.byteLength).toBeGreaterThan(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // useDefaultFonts: false refuses un-covered glyphs cleanly without hitting CDN
+    await expect(
+      buildPdfBytesWithReport({
+        getSourceBytes: async () => blank,
+        annotations: [],
+        redactions: [],
+        formFields: [
+          { id: 'f_hi', name: 'hindi', type: 'text', pageIndex: 1, x: 50, y: 100, width: 200, height: 24 },
+        ],
+        formData: { hindi: 'रितिका' },
+        exportFonts: { fonts: [], useDefaultFonts: false },
+      })
+    ).rejects.toThrow(/cannot be encoded/);
+
+    fetchSpy.mockRestore();
   });
 });

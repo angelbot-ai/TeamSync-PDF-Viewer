@@ -2,6 +2,21 @@
 
 All notable changes to `teamsync-pdf-viewer` are documented here.
 
+## [2.6.2] — 2027-01-03
+
+### Form Engine, Export Fonts, Rendering & Signature Box Fixes
+- **Host Field Persistence Across Document Switches (#32 & #15)**:
+  - Fixed `TeamSyncViewer` document-switch synchronization so host-supplied `formFields` and `formData` are immediately re-applied after resetting previous document state, even when the prop array reference stays identical.
+  - Updated default `renderPdfFormFields` outside `'static'` mode to `false` when `formFields`, `initialFormFields`, or `ingestPdfFields: 'never'` is configured, and documented AcroForm preservation/flattening on export.
+- **Unicode Export Font Pinning & Lazy Loading (#31 & #24)**:
+  - Pinned default Noto font CDN URLs to commit `ffebf8c1ee449e544955a7e813c54f9b73848eac`, added an `8s` fetch timeout, added `ExportFontsOption` (`{ fonts, useDefaultFonts }`), and updated `ExportFontResolver` to load candidates lazily and stop at the first matching font (zero CDN fetches when host fonts cover the text).
+  - Propagated `formOptions.defaultFontSize` through `WebViewerInstance.getFileDataWithReport()` and `buildPdfBytesWithReport()` as the fallback before `13`.
+- **Signature Capture, Sizing & Designer UX (#33, #17, #23, #28, #30, #21)**:
+  - Added PNG whitespace trimming (`cropCanvasToContent`), bounding-box measurement (`actualBoundingBoxLeft/Right/Ascent/Descent`), automatic shrink for long names/emails in typed signatures, and dynamic `viewBox` SVG sizing inside `FormSignatureModal`.
+  - Unified height-proportional signature rendering across Designer, Fill, and Signed modes in `FormFieldLayer`, capped tag typography/collision positioning, and added `formOptions.signatureCaption?: 'show' | 'hide' | 'auto'`.
+  - Enabled drag-moving existing fields in `Forms` mode even when a creation tool (`stickyFieldTools`) is active; made `borderColorFromRole: true` override legacy grey borders; preserved `undefined` default `borderWidth` in `FormFieldEditorModal` with `1px–5px` choices.
+  - Enforced `tabs` / `annotationTools` / `disabledTools` inside `UI.setActiveTab()` and `UI.setToolMode()`, wired unused theme CSS variables (`--tspdf-surface-bg`, `--tspdf-input-bg`, `--tspdf-input-color`, `--tspdf-radius`, `--tspdf-danger`) and remaining `labels.*` strings, and added `document.visibilitychange` canvas recovery in `PageRenderer`.
+
 ## [2.6.1] — 2027-01-03
 
 ### Security Hardening & Dependency Fixes

@@ -12,11 +12,13 @@
   --text-muted: #666666;
   --active-tab-border: #007bff;
   --hover-bg: #f0f0f0;
-  --modal-bg: #ffffff;
-  --modal-header-bg: #f8fafc;
-  --input-bg: #ffffff;
-  --input-text: #0f172a;
-  --input-border: #cbd5e1;
+  --modal-bg: var(--tspdf-surface-bg, #ffffff);
+  --modal-header-bg: var(--tspdf-surface-bg, #f8fafc);
+  --input-bg: var(--tspdf-input-bg, #ffffff);
+  --input-text: var(--tspdf-input-color, #0f172a);
+  --input-border: var(--border-color, #cbd5e1);
+  --radius: var(--tspdf-radius, 6px);
+  --danger: var(--tspdf-danger, #dc2626);
   --focus-ring: 0 0 0 2px rgba(37, 99, 235, 0.25);
 
   position: relative;
@@ -62,6 +64,11 @@
 
 .tspdf-root.tspdf-portal-host > * {
   pointer-events: auto;
+}
+
+.tspdf-root .tspdf-modal > div {
+  background-color: var(--tspdf-surface-bg, #ffffff);
+  border-radius: var(--tspdf-radius, 8px);
 }
 
 .tspdf-root .tspdf-modal input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),

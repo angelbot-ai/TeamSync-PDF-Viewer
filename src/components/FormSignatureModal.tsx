@@ -9,6 +9,7 @@ import { X, PenTool, Type, Upload, ShieldCheck, RefreshCw, Check } from 'lucide-
 import type { FormField, FormSignatureValue, SignatureType, FormRole } from '../forms/types';
 import type { ViewerUser } from '../core/types';
 import { ViewerModalPortal } from './ViewerModalPortal';
+import { useViewerCustomization } from '../core/customization';
 
 interface FormSignatureModalProps {
   field: FormField;
@@ -36,6 +37,7 @@ export const FormSignatureModal: React.FC<FormSignatureModalProps> = ({
   onClear,
   onClose,
 }) => {
+  const { labels } = useViewerCustomization();
   const isDigital = !electronicOnly && (field.type === 'digital_signature' || field.signatureType === 'digital');
   const [signatureType, setSignatureType] = useState<SignatureType>(isDigital ? 'digital' : 'electronic');
   const [electronicTab, setElectronicTab] = useState<'draw' | 'type' | 'upload'>('draw');
@@ -252,29 +254,101 @@ export const FormSignatureModal: React.FC<FormSignatureModalProps> = ({
     setHasDrawn(false);
   };
 
-  // Convert typed cursive text to PNG dataUrl using offscreen canvas (with SVG fallback)
+const MAX_SIG_WIDTH = 2000;
+const MAX_SIG_HEIGHT = 1000;
+
+function cropCanvasToContent(source: HTMLCanvasElement, padding = 8): string {
+  const ctx = source.getContext('2d');
+  if (!ctx || typeof ctx.getImageData !== 'function' || source.width <= 0 || source.height <= 0) {
+    return source.toDataURL('image/png');
+  }
+  const { width, height } = source;
+  const imgData = ctx.getImageData(0, 0, width, height);
+  const data = imgData.data;
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (data[(y * width + x) * 4 + 3] > 8) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) {
+    return source.toDataURL('image/png');
+  }
+  const cropX = Math.max(0, minX - padding);
+  const cropY = Math.max(0, minY - padding);
+  const cropW = Math.min(width - cropX, maxX - minX + 1 + padding * 2);
+  const cropH = Math.min(height - cropY, maxY - minY + 1 + padding * 2);
+  const scaleDown = Math.min(1, MAX_SIG_WIDTH / cropW, MAX_SIG_HEIGHT / cropH);
+  const out = document.createElement('canvas');
+  out.width = Math.max(1, Math.round(cropW * scaleDown));
+  out.height = Math.max(1, Math.round(cropH * scaleDown));
+  const outCtx = out.getContext('2d');
+  if (!outCtx) return source.toDataURL('image/png');
+  outCtx.drawImage(source, cropX, cropY, cropW, cropH, 0, 0, out.width, out.height);
+  const dataUrl = out.toDataURL('image/png');
+  return dataUrl && dataUrl !== 'data:,' ? dataUrl : source.toDataURL('image/png');
+}
+
+  // Convert typed cursive text to a tightly trimmed PNG dataUrl (measuring overhangs & scaling long names so nothing clips)
   const renderTypedToDataUrl = useCallback((nameText: string, fontObj: typeof cursiveFonts[0]): string => {
+    const text = (nameText || 'Signature').trim() || 'Signature';
+    const padding = 10;
+    const maxCanvasW = MAX_SIG_WIDTH;
+    const maxCanvasH = MAX_SIG_HEIGHT;
     try {
-      const offscreen = document.createElement('canvas');
-      offscreen.width = 600;
-      offscreen.height = 180;
-      const ctx = offscreen.getContext('2d');
-      if (ctx) {
-        ctx.fillStyle = penColor;
-        ctx.font = `${fontObj.style} 52px ${fontObj.family}`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(nameText || 'Signature', 300, 90);
-        const data = offscreen.toDataURL('image/png');
-        if (data && data.length > 30 && data !== 'data:,') {
-          return data;
+      const probe = document.createElement('canvas');
+      const probeCtx = probe.getContext('2d');
+      if (probeCtx) {
+        let fontSize = 56;
+        const measureAt = (sz: number) => {
+          probeCtx.font = `${fontObj.style} ${sz}px ${fontObj.family}`;
+          const m = probeCtx.measureText(text);
+          const left = Math.max(0, m.actualBoundingBoxLeft ?? 0);
+          const right = Math.max(m.width ?? 0, m.actualBoundingBoxRight ?? m.width ?? 0);
+          const ascent = m.actualBoundingBoxAscent ?? sz * 0.85;
+          const descent = m.actualBoundingBoxDescent ?? sz * 0.28;
+          return {
+            left,
+            totalW: Math.max(24, left + right),
+            ascent,
+            totalH: Math.max(20, ascent + descent),
+          };
+        };
+        let box = measureAt(fontSize);
+        if (box.totalW + padding * 2 > maxCanvasW) {
+          const ratio = (maxCanvasW - padding * 2) / box.totalW;
+          fontSize = Math.max(12, Math.floor(fontSize * ratio));
+          box = measureAt(fontSize);
+        }
+        const offscreen = document.createElement('canvas');
+        offscreen.width = Math.min(maxCanvasW, Math.ceil(box.totalW + padding * 2));
+        offscreen.height = Math.min(maxCanvasH, Math.ceil(box.totalH + padding * 2));
+        const ctx = offscreen.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = penColor;
+          ctx.font = `${fontObj.style} ${fontSize}px ${fontObj.family}`;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'alphabetic';
+          ctx.fillText(text, padding + box.left, padding + box.ascent);
+          const cropped = cropCanvasToContent(offscreen, 6);
+          if (cropped && cropped.length > 30 && cropped !== 'data:,') {
+            return cropped;
+          }
         }
       }
     } catch {
-      // Fallback to SVG below
+      // Fallback to tightly sized SVG below
     }
 
-    // High quality vector SVG data URL fallback (SEC: XML entities escaped to prevent SVG XSS injection)
+    // High quality vector SVG fallback sized to text length so long names never clip (SEC: XML entities escaped)
     const escapeXml = (s: string) =>
       s
         .replace(/&/g, '&amp;')
@@ -283,11 +357,19 @@ export const FormSignatureModal: React.FC<FormSignatureModalProps> = ({
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&apos;');
 
-    const safeName = escapeXml(nameText || 'Signature');
+    let svgFontSize = 52;
+    const estCharRatio = 0.68;
+    const estW = Math.max(80, Math.ceil(text.length * svgFontSize * estCharRatio + 36));
+    if (estW > MAX_SIG_WIDTH) {
+      svgFontSize = Math.max(14, Math.floor((MAX_SIG_WIDTH - 36) / (text.length * estCharRatio)));
+    }
+    const svgW = Math.min(MAX_SIG_WIDTH, Math.max(80, Math.ceil(text.length * svgFontSize * estCharRatio + 36)));
+    const svgH = Math.min(MAX_SIG_HEIGHT, Math.max(40, Math.ceil(svgFontSize * 1.6)));
+    const safeName = escapeXml(text);
     const safeFamily = escapeXml(fontObj.name || 'cursive');
     const safeStyle = escapeXml(fontObj.style || 'normal');
     const safeColor = escapeXml(penColor || '#000000');
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="180"><text x="300" y="90" font-family="${safeFamily}, cursive" font-size="52" font-style="${safeStyle}" fill="${safeColor}" text-anchor="middle" dominant-baseline="middle">${safeName}</text></svg>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${svgW} ${svgH}" width="${svgW}" height="${svgH}" preserveAspectRatio="xMidYMid meet"><text x="${svgW / 2}" y="${svgH / 2}" font-family="${safeFamily}, cursive" font-size="${svgFontSize}" font-style="${safeStyle}" fill="${safeColor}" text-anchor="middle" dominant-baseline="middle">${safeName}</text></svg>`;
     
     try {
       const base64Svg = typeof btoa !== 'undefined' ? btoa(unescape(encodeURIComponent(svg))) : encodeURIComponent(svg);
@@ -343,7 +425,7 @@ export const FormSignatureModal: React.FC<FormSignatureModalProps> = ({
     if (electronicTab === 'draw') {
       const canvas = canvasRef.current;
       if (canvas && hasDrawn) {
-        finalDataUrl = canvas.toDataURL('image/png');
+        finalDataUrl = cropCanvasToContent(canvas, 8);
       }
       if (!finalDataUrl || !hasDrawn) {
         alert('Please draw your signature before adopting.');
@@ -1102,7 +1184,7 @@ export const FormSignatureModal: React.FC<FormSignatureModalProps> = ({
                 cursor: 'pointer',
               }}
             >
-              Cancel
+              {labels.cancel}
             </button>
 
             <button

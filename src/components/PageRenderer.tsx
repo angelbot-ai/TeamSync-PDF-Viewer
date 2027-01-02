@@ -361,26 +361,52 @@ function PageRendererComponent({
     };
   }, [pageNum, pdfDoc, scale, rotation, basePageWidth, basePageHeight, watermark, watermarkText, redactions, isInViewport, renderPdfFormFields, redrawNonce]);
 
-  // Recover cleanly if the backing GPU/2D canvas context is evicted on background tab resume.
+  // Recover cleanly if the backing 2D/GPU canvas is lost or purged while a tab sits in the background (#21).
+  const wasDocumentHiddenRef = useRef(false);
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    const triggerRedraw = () => {
+      hasRenderedOnceRef.current = false;
+      setIsCanvasRendered(false);
+      setRedrawNonce((n) => n + 1);
+    };
     const handleContextLost = (e: Event) => {
       if (typeof (e as any).preventDefault === 'function') e.preventDefault();
       hasRenderedOnceRef.current = false;
       setIsCanvasRendered(false);
     };
     const handleContextRestored = () => {
-      hasRenderedOnceRef.current = false;
-      setRedrawNonce((n) => n + 1);
+      triggerRedraw();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        wasDocumentHiddenRef.current = true;
+        return;
+      }
+      if (document.visibilityState === 'visible' && isInViewport) {
+        const currentCanvas = canvasRef.current;
+        const ctx = currentCanvas?.getContext('2d') as (CanvasRenderingContext2D & { isContextLost?: () => boolean }) | null;
+        const lostOrEmpty =
+          !currentCanvas ||
+          currentCanvas.width === 0 ||
+          currentCanvas.height === 0 ||
+          Boolean(ctx?.isContextLost?.());
+        if (lostOrEmpty || wasDocumentHiddenRef.current) {
+          wasDocumentHiddenRef.current = false;
+          triggerRedraw();
+        }
+      }
     };
     canvas.addEventListener('contextlost', handleContextLost);
     canvas.addEventListener('contextrestored', handleContextRestored);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       canvas.removeEventListener('contextlost', handleContextLost);
       canvas.removeEventListener('contextrestored', handleContextRestored);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, []);
+  }, [isInViewport, redrawNonce, pdfDoc, pageNum, rotation]);
 
   const [prevTextDocAndPage, setPrevTextDocAndPage] = useState({ pdfDoc, pageNum });
   if (prevTextDocAndPage.pdfDoc !== pdfDoc || prevTextDocAndPage.pageNum !== pageNum) {

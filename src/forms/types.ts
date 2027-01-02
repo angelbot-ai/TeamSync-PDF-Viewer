@@ -313,4 +313,7 @@ export interface FormFeatureOptions {
 
   /** Default display & export format for datetime fields (e.g. `'DD/MM/YYYY'`, `'MM/DD/YYYY'`, `'DD MMM YYYY'`). */
   dateDisplayFormat?: string;
+
+  /** Controls the caption below signed electronic signatures in Fill/View mode: `'auto'` (default), `'show'`, or `'hide'`. */
+  signatureCaption?: 'show' | 'hide' | 'auto';
 }

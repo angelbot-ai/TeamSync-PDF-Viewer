@@ -10,7 +10,7 @@ import { buildPdfBytes, type ExportOptions, type ExportReport, type ExportWarnin
 import type { Annotation } from '../annotations/types';
 import { AnnotationManager } from '../annotations/AnnotationManager';
 import { createGeometryResolver } from '../annotations/geometry';
-import type { Redaction, WatermarkOptions, ViewerEventMap, ViewerEventType, TransientHighlight, ViewerUser, FormMode, ExportFontConfig, ViewerTabName, ViewerColorScheme } from './types';
+import type { Redaction, WatermarkOptions, ViewerEventMap, ViewerEventType, TransientHighlight, ViewerUser, FormMode, ExportFontsOption, ViewerTabName, ViewerColorScheme } from './types';
 import { searchPdfText, type SearchResult } from '../hooks/usePdfSearch';
 import { copyTextToClipboard } from '../utils/clipboardUtils';
 import { FormManager } from '../forms/FormManager';
@@ -86,7 +86,9 @@ export interface ViewerBinding {
   /** The viewer's `formMode`; in 'static' mode exports carry no form fields. */
   getFormMode?(): FormMode | undefined;
   /** Host-supplied Unicode export fonts. */
-  getExportFonts?(): ExportFontConfig[] | undefined;
+  getExportFonts?(): ExportFontsOption | undefined;
+  /** Default font size from `formOptions.defaultFontSize`. */
+  getDefaultFontSize?(): number | 'auto' | undefined;
   /** Default date display format from options / formOptions. */
   getDateDisplayFormat?(): string | undefined;
 }
@@ -660,6 +662,7 @@ export class WebViewerInstance {
         formFields: staticForms ? [] : this.formManager.getFields(),
         formData: staticForms ? {} : this.formManager.getValues(),
         exportFonts: options.exportFonts ?? b.getExportFonts?.(),
+        defaultFontSize: options.defaultFontSize ?? b.getDefaultFontSize?.(),
         dateDisplayFormat: options.dateDisplayFormat ?? b.getDateDisplayFormat?.() ?? this.formManager.getOptions().dateDisplayFormat,
       },
       {

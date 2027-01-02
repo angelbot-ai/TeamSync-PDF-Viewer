@@ -12,7 +12,7 @@ import type { WebViewerInstance } from './ViewerInstance';
 import type { OfficeConverterConfig, OfficeFileType } from '../office/types';
 import type { FormManager } from '../forms/FormManager';
 import type { FormField, FormDataRecord, FormRole, FormFeatureOptions, FormToolType } from '../forms/types';
-import type { ExportFontConfig } from './exportFonts';
+import type { ExportFontConfig, ExportFontsOption } from './exportFonts';
 import type {
   ViewerTabName,
   AnnotationToolName,
@@ -35,6 +35,7 @@ export type {
   FormFeatureOptions,
   FormToolType,
   ExportFontConfig,
+  ExportFontsOption,
   ViewerTabName,
   AnnotationToolName,
   HeaderButtonKey,
@@ -216,6 +217,8 @@ export interface WebViewerOptions {
    * Controls whether pdf.js paints the PDF's own AcroForm widgets onto the page & thumbnail canvases.
    * Defaults to `true` unless the host supplies `formFields`/`initialFormFields` or sets `ingestPdfFields: 'never'`
    * (always `true` when `formMode` is `'static'`).
+   * On export, pre-existing AcroForm fields in the source PDF are preserved and updated in-place when matched by name
+   * (`flatten: true` flattens all AcroForm widgets into page content).
    */
   renderPdfFormFields?: boolean;
   /** Visible tabs and their order (e.g. `['View', 'Annotate', 'Forms']` or `['Forms']`). */
@@ -236,8 +239,11 @@ export interface WebViewerOptions {
   labels?: Partial<ViewerLabels>;
   /** Custom component slots replacing built-in dialogs/tags/page bar. */
   components?: ViewerComponentSlots;
-  /** Unicode font definitions (`bytes` or `url`) embedded on PDF export for non-WinAnsi scripts (e.g. ₹, Hindi). */
-  exportFonts?: ExportFontConfig[];
+  /**
+   * Unicode font definitions (`bytes` or `url`, or `{ fonts, useDefaultFonts: false }`) embedded on
+   * PDF export for non-WinAnsi scripts (e.g. ₹, Hindi).
+   */
+  exportFonts?: ExportFontsOption;
   /** Custom or pre-populated FormManager instance. */
   formManager?: FormManager;
   /**

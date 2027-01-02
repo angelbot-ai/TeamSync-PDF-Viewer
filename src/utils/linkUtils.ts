@@ -110,44 +110,84 @@ export function parseLinkTarget(linkUrl: string): ParsedLinkTarget {
   };
 }
 
+function stripControlChars(value: string): string {
+  let out = '';
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0x20 && code !== 0x7f) {
+      out += value[i];
+    }
+  }
+  return out;
+}
+
 /**
- * Sanitizes a link URL to guarantee safe usage in anchor attributes (e.g. href).
- * Rejects dangerous schemes like javascript:, vbscript:, and data:.
- * Returns '#' if the scheme is unsafe or empty.
+ * Sanitizes a link URL to guarantee safe usage in anchor attributes (e.g. href) and `window.open`.
+ * Strips ASCII control characters before inspecting the scheme to block `java\tscript:`-style bypasses,
+ * rejects dangerous schemes (`javascript:`, `vbscript:`, `data:`, `file:`), and returns `'#'` when unsafe.
  */
 export function sanitizeLinkUrl(url?: string): string {
   if (!url) return '#';
-  const trimmed = url.trim();
-  if (!trimmed) return '#';
+  const cleaned = stripControlChars(url).trim();
+  if (!cleaned) return '#';
+
+  // Strip whitespace too when classifying schemes so embedded spaces/tabs cannot disguise a scheme.
+  const schemeNormalized = cleaned.replace(/\s+/g, '');
 
   // Allow internal anchors e.g. '#page=2', '#5'
-  if (trimmed.startsWith('#')) return trimmed;
+  if (cleaned.startsWith('#')) return cleaned;
 
-  // Normalize protocol-relative URL
-  if (trimmed.startsWith('//')) {
-    return 'https:' + trimmed;
-  }
-
-  // Reject explicitly dangerous schemes
-  if (/^(javascript|vbscript|data|file):/i.test(trimmed)) {
+  // Reject explicitly dangerous schemes first (even with embedded whitespace)
+  if (/^(javascript|vbscript|data|file):/i.test(schemeNormalized)) {
     return '#';
   }
 
-  // If already absolute http/https/mailto/tel, return trimmed
-  if (/^(https?|mailto|tel):/i.test(trimmed)) {
-    return trimmed;
+  // Normalize protocol-relative URL
+  if (schemeNormalized.startsWith('//')) {
+    return 'https:' + cleaned.slice(cleaned.indexOf('//'));
+  }
+
+  // If already absolute http/https/mailto/tel, return cleaned
+  if (/^(https?|mailto|tel):/i.test(schemeNormalized)) {
+    return cleaned;
   }
 
   // If relative path (/docs/sample.pdf, ./sample.pdf, ../sample.pdf)
-  if (trimmed.startsWith('/') || trimmed.startsWith('./') || trimmed.startsWith('../')) {
-    return trimmed;
+  if (cleaned.startsWith('/') || cleaned.startsWith('./') || cleaned.startsWith('../')) {
+    return cleaned;
   }
 
-  // If no scheme, treat as relative
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
-    return trimmed;
+  // If no scheme, treat as relative path or bare hostname
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(schemeNormalized)) {
+    return cleaned;
   }
 
   // Any other unknown custom scheme: reject
   return '#';
+}
+
+/**
+ * Sanitizes image URLs (`<img>` / SVG `<image>`) against script/HTML injection.
+ * Allows safe raster/vector `data:image/*` payloads, `blob:`, `http:`, `https:`, and relative paths.
+ * Returns `''` when unsafe or empty.
+ */
+export function sanitizeImageUrl(url?: string): string {
+  if (!url) return '';
+  const cleaned = stripControlChars(url).trim();
+  if (!cleaned) return '';
+
+  const schemeNormalized = cleaned.replace(/\s+/g, '');
+  if (/^data:image\/(png|jpe?g|webp|gif|svg\+xml)[;,]/i.test(schemeNormalized)) {
+    return cleaned;
+  }
+  if (/^blob:(https?:\/\/|null\/)/i.test(schemeNormalized) || /^blob:/i.test(schemeNormalized)) {
+    return cleaned;
+  }
+  if (/^(javascript|vbscript|data|file):/i.test(schemeNormalized)) {
+    return '';
+  }
+  if (/^https?:/i.test(schemeNormalized) || (!/^[a-z][a-z0-9+.-]*:/i.test(schemeNormalized) && !schemeNormalized.startsWith('//'))) {
+    return cleaned;
+  }
+  return '';
 }

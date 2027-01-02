@@ -12,8 +12,19 @@ export default function WebViewer(options, viewerElement) {
     iframe.style.height = '100%';
     iframe.style.border = 'none';
     
-    // 2. Construct the URL to our built Vite app (index.html)
-    const basePath = options.path || '/lib';
+    // 2. Construct the URL to our built Vite app (index.html), rejecting unsafe URL schemes
+    const rawStr = String(options.path || '/lib');
+    let cleanedPath = '';
+    for (let i = 0; i < rawStr.length; i++) {
+      const code = rawStr.charCodeAt(i);
+      if (code >= 0x20 && code !== 0x7f) cleanedPath += rawStr[i];
+    }
+    const rawPath = cleanedPath.trim();
+    if (/^(javascript|vbscript|data|file):/i.test(rawPath.replace(/\s+/g, ''))) {
+      reject(new Error('Unsafe viewer path scheme'));
+      return;
+    }
+    const basePath = rawPath.replace(/\/+$/, '') || '/lib';
     iframe.src = `${basePath}/index.html`;
     viewerElement.appendChild(iframe);
 

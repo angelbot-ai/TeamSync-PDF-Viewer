@@ -22,6 +22,38 @@ export const ALLOWED_OFFICE_EXTENSIONS = new Set([
   'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'rtf', 'odt', 'ods', 'odp', 'csv'
 ]);
 
+const ALLOWED_CONVERSION_FIELDS = new Set([
+  'fitToPageWidth',
+  'includeGridlines',
+  'landscape',
+  'nativePageRanges',
+  'exportFormFields',
+  'allowDuplicateFieldNames',
+  'pdfa',
+  'pdfua',
+  'singlePageSheets',
+  'skipEmptyPages',
+  'merge',
+]);
+
+function isPrivateOrReservedIpv4(hostname: string): boolean {
+  const parts = hostname.split('.');
+  if (parts.length !== 4) return false;
+  const nums = parts.map((p) => (/^\d{1,3}$/.test(p) ? Number(p) : -1));
+  if (nums.some((n) => n < 0 || n > 255)) return false;
+  const [a, b, c] = nums;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT / shared address space
+  if (a === 169 && b === 254) return true; // Link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC 1918
+  if (a === 192 && b === 168) return true; // RFC 1918
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // IETF protocol / TEST-NET-1
+  if (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) return true; // Benchmark / TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
+  if (a >= 224) return true; // Multicast & reserved/broadcast
+  return false;
+}
+
 /**
  * Validates that a requested file URL is safe to fetch and not attempting
  * Server-Side Request Forgery (SSRF) against internal, loopback, or metadata services.
@@ -47,8 +79,15 @@ export function isSafeTargetUrl(
     return { safe: false, reason: `Disallowed port: ${parsed.port}` };
   }
 
-  const hostname = parsed.hostname.toLowerCase().trim();
-  const unbracketed = hostname.replace(/^\[|\]$/g, '');
+  // Normalize trailing dots (FQDN root dot) so `localhost.` cannot bypass checks
+  const rawHostname = parsed.hostname.toLowerCase().trim();
+  const unbracketed = rawHostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  const hostname = unbracketed;
+  const isIpv6 = rawHostname.startsWith('[') || unbracketed.includes(':');
+
+  if (!hostname) {
+    return { safe: false, reason: 'Missing hostname' };
+  }
 
   // Disallow loopback (IPv4 & IPv6)
   if (
@@ -73,39 +112,38 @@ export function isSafeTargetUrl(
     return { safe: false, reason: 'Cloud metadata and link-local addresses are forbidden' };
   }
 
-  // Disallow private IPv4 subnets (RFC 1918 & reserved)
-  if (
-    /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
-    /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
-    /^192\.168\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
-    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
-    /^0\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname)
-  ) {
+  // Disallow RFC 1918, CGNAT, and reserved IPv4 subnets
+  if (isPrivateOrReservedIpv4(hostname)) {
+    const firstOctet = parseInt(hostname.split('.')[0], 10);
+    const secondOctet = parseInt(hostname.split('.')[1], 10);
+    if (firstOctet === 100 && secondOctet >= 64 && secondOctet <= 127) {
+      return { safe: false, reason: 'Shared address space (CGNAT/cloud metadata) is forbidden' };
+    }
     return { safe: false, reason: 'Private IP subnets are forbidden' };
   }
 
-  // Disallow Carrier-Grade NAT (CGNAT) and cloud VPC private space (100.64.0.0/10, including Alibaba Cloud metadata 100.100.100.200)
-  if (/^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(hostname)) {
-    return { safe: false, reason: 'Shared address space (CGNAT/cloud metadata) is forbidden' };
-  }
+  if (isIpv6) {
+    // Disallow IPv6-mapped IPv4 (RFC 4291 ::ffff:0:0/96) and IPv4-compatible IPv6 (::0:0/96)
+    if (
+      unbracketed.startsWith('::ffff:') ||
+      unbracketed.includes('::ffff') ||
+      /^::([0-9a-f]{1,4}:)?[0-9a-f]{1,4}$/i.test(unbracketed) ||
+      /^(0{1,4}:){4,5}ffff:/i.test(unbracketed)
+    ) {
+      return { safe: false, reason: 'IPv6-mapped and IPv4-compatible IPv6 addresses are forbidden' };
+    }
 
-  // Disallow IPv6-mapped IPv4 (RFC 4291 ::ffff:0:0/96) and IPv4-compatible IPv6 (::0:0/96)
-  if (
-    unbracketed.startsWith('::ffff:') ||
-    unbracketed.includes('::ffff') ||
-    /^::([0-9a-f]{1,4}:)?[0-9a-f]{1,4}$/i.test(unbracketed)
-  ) {
-    return { safe: false, reason: 'IPv6-mapped and IPv4-compatible IPv6 addresses are forbidden' };
-  }
-
-  // Disallow IPv6 private / link-local / unique-local / site-local
-  if (
-    unbracketed.startsWith('fe80:') ||
-    unbracketed.startsWith('fec0:') ||
-    unbracketed.startsWith('fc') ||
-    unbracketed.startsWith('fd')
-  ) {
-    return { safe: false, reason: 'Private/local IPv6 addresses are forbidden' };
+    // Disallow IPv6 private / link-local / site-local / unique-local / multicast / NAT64
+    if (
+      /^fe[89ab][0-9a-f]?:/i.test(unbracketed) ||
+      /^fec0:/i.test(unbracketed) ||
+      /^f[cd][0-9a-f]{0,2}:/i.test(unbracketed) ||
+      /^ff[0-9a-f]{0,2}:/i.test(unbracketed) ||
+      unbracketed.startsWith('64:ff9b:') ||
+      unbracketed.startsWith('100::')
+    ) {
+      return { safe: false, reason: 'Private/local IPv6 addresses are forbidden' };
+    }
   }
 
   // Disallow DNS rebinding domain services
@@ -348,6 +386,8 @@ export default async function handler(request: Request): Promise<Response> {
       }
 
       const pdfBytes = await convResp.arrayBuffer();
+      const rawBase = cleanName.replace(/\.[^/.]+$/, '');
+      const safeBase = rawBase.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^[._-]+/, '') || 'document';
 
       // Return PDF with long-lived Edge & CDN cache headers
       return new Response(pdfBytes, {
@@ -355,7 +395,7 @@ export default async function handler(request: Request): Promise<Response> {
         headers: {
           ...CORS_HEADERS,
           'Content-Type': 'application/pdf',
-          'Content-Disposition': `inline; filename="${cleanName.replace(/\.[^/.]+$/, '')}.pdf"`,
+          'Content-Disposition': `inline; filename="${safeBase}.pdf"`,
           'Cache-Control': 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400',
         },
       });
@@ -429,8 +469,8 @@ export default async function handler(request: Request): Promise<Response> {
             outFormData.append('files', value, fileName);
             fileFound = true;
           }
-        } else {
-          // Pass through options like fitToPageWidth or includeGridlines
+        } else if (ALLOWED_CONVERSION_FIELDS.has(key)) {
+          // Only pass through known safe conversion options
           outFormData.append(key, value);
         }
       }

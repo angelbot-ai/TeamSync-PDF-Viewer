@@ -14,6 +14,7 @@ import { generateSecureId } from '../annotations/ids';
 import { normalizeCheckboxValue } from '../forms/valueUtils';
 import { normalizeDateTimeValue, formatDateTimeDisplay } from '../forms/dateUtils';
 import { useViewerCustomization } from '../core/customization';
+import { sanitizeImageUrl } from '../utils/linkUtils';
 
 interface FormFieldLayerProps {
   pageNum: number;
@@ -1645,9 +1646,9 @@ export const FormFieldLayer: React.FC<FormFieldLayerProps> = ({
                         overflow: 'hidden',
                       }}
                     >
-                      {sigVal.dataUrl || (sigVal as any).imageUrl ? (
+                      {sanitizeImageUrl(sigVal.dataUrl || (sigVal as any).imageUrl) ? (
                         <img
-                          src={sigVal.dataUrl || (sigVal as any).imageUrl}
+                          src={sanitizeImageUrl(sigVal.dataUrl || (sigVal as any).imageUrl)}
                           alt="Signature"
                           style={{
                             maxHeight: '75%',

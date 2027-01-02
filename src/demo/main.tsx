@@ -10,7 +10,7 @@
 import workerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import '../index.css';
 import './demo.css';
-import { configurePdfAssets, createWebViewer, type WebViewerInstance, type WebViewerOptions } from '../index';
+import { configurePdfAssets, createWebViewer, sanitizeLinkUrl, type WebViewerInstance, type WebViewerOptions } from '../index';
 
 configurePdfAssets({ workerSrc });
 
@@ -95,7 +95,7 @@ if (rootElement) {
       if (event.data?.type !== 'INIT') return;
       const { options } = event.data;
 
-      // SEC-03: Validate origin against allowedOrigins if specified, and bind trustedOrigin
+      // SEC-03: Validate origin against allowedOrigins if specified, and reject opaque 'null' unless explicitly allowed
       const senderOrigin = event.origin;
       const allowedOrigins: string[] | undefined = options?.allowedOrigins;
       if (allowedOrigins && Array.isArray(allowedOrigins)) {
@@ -103,6 +103,9 @@ if (rootElement) {
           console.warn('[teamsync-pdf-viewer] Rejecting INIT from unauthorized origin:', senderOrigin);
           return;
         }
+      } else if (!senderOrigin || senderOrigin === 'null') {
+        console.warn('[teamsync-pdf-viewer] Rejecting INIT from opaque origin without allowedOrigins');
+        return;
       }
       trustedParentOrigin = senderOrigin === 'null' ? '*' : senderOrigin;
 
@@ -157,7 +160,14 @@ if (rootElement) {
   } else {
     // Standalone dev / demo mode (supports ?file=, ?doc=, or ?compare=true query param)
     const searchParams = new URLSearchParams(window.location.search);
-    const customDoc = searchParams.get('file') || searchParams.get('doc');
+    const rawCustomDoc = searchParams.get('file') || searchParams.get('doc');
+    const sanitizedCustomDoc = rawCustomDoc ? sanitizeLinkUrl(rawCustomDoc) : '#';
+    const customDoc =
+      sanitizedCustomDoc !== '#' &&
+      !sanitizedCustomDoc.startsWith('#') &&
+      !/^(mailto|tel):/i.test(sanitizedCustomDoc)
+        ? sanitizedCustomDoc
+        : null;
     const isCompareInitial = searchParams.get('compare') === 'true';
 
     const SAMPLES: Array<{
@@ -224,11 +234,17 @@ if (rootElement) {
 
     const brand = document.createElement('div');
     brand.className = 'teamsync-demo-brand';
-    brand.innerHTML = `
-      <span>TeamSync PDF Viewer</span>
-      <span class="teamsync-demo-badge-live">LIVE DEMO</span>
-      <span class="teamsync-demo-badge-hybrid" title="Hybrid Architecture: Edge CDN Pre-Conversion for system documents + on-the-fly client fallback for local files">⚡ HYBRID ENGINE</span>
-    `;
+    const brandTitle = document.createElement('span');
+    brandTitle.textContent = 'TeamSync PDF Viewer';
+    const liveBadge = document.createElement('span');
+    liveBadge.className = 'teamsync-demo-badge-live';
+    liveBadge.textContent = 'LIVE DEMO';
+    const hybridBadge = document.createElement('span');
+    hybridBadge.className = 'teamsync-demo-badge-hybrid';
+    hybridBadge.title =
+      'Hybrid Architecture: Edge CDN Pre-Conversion for system documents + on-the-fly client fallback for local files';
+    hybridBadge.textContent = '⚡ HYBRID ENGINE';
+    brand.append(brandTitle, liveBadge, hybridBadge);
     bar.appendChild(brand);
 
     const buttonsContainer = document.createElement('div');
@@ -242,7 +258,13 @@ if (rootElement) {
         ? isCompareInitial
         : !isCompareInitial && (sample.url === currentDocUrl || (customDoc && customDoc.includes(sample.id)));
       btn.className = `teamsync-demo-btn ${isInitial ? 'active' : ''}`;
-      btn.innerHTML = `<span class="teamsync-doc-badge" style="background: ${sample.color}">${sample.badge}</span> <span>${sample.name}</span>`;
+      const badgeEl = document.createElement('span');
+      badgeEl.className = 'teamsync-doc-badge';
+      badgeEl.style.background = sample.color;
+      badgeEl.textContent = sample.badge;
+      const labelEl = document.createElement('span');
+      labelEl.textContent = sample.name;
+      btn.append(badgeEl, document.createTextNode(' '), labelEl);
 
       btn.onclick = () => {
         buttons.forEach((b) => b.classList.remove('active'));

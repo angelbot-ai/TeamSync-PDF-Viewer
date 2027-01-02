@@ -18,7 +18,7 @@ import type { AnnotationManager } from '../annotations/AnnotationManager';
 import type { Redaction, WatermarkOptions, SDKPermissions, PdfAssetPaths, TransientHighlight, ToolMode, InitialScale, LinkClickEvent, WebViewerInstance, LoadProgressInfo, AnnotationToolName } from '../core/types';
 import { useViewerCustomization } from '../core/customization';
 import { ViewerModalPortal } from './ViewerModalPortal';
-import { parseLinkTarget } from '../utils/linkUtils';
+import { parseLinkTarget, sanitizeLinkUrl } from '../utils/linkUtils';
 import TextSelectionTooltip from './TextSelectionTooltip';
 import { findRegexRedactions } from '../utils/findRegexRedactions';
 import { convertToUnrotated, convertToRotated, normalizeRotation } from '../utils/rotationUtils';
@@ -2017,15 +2017,18 @@ export default function DocumentViewer({
       }
     }
 
-    // Fallback: window.open
-    let linkHref = effectiveDocUrl || linkUrl;
-    if (effectivePage && !linkHref.includes('#page=')) {
-      linkHref = `${linkHref}#page=${effectivePage}`;
-    }
-    // SEC-05: Normalize protocol-relative URLs (//attacker.com) before checking relative paths
-    if (linkHref.startsWith('//')) {
-      linkHref = 'https:' + linkHref;
-    } else if (!/^https?:\/\//i.test(linkHref) && !linkHref.startsWith('/') && !linkHref.startsWith('./') && !linkHref.startsWith('#')) {
+    // Fallback: window.open (sanitize against javascript:/vbscript:/control-char bypasses)
+    const rawHref = effectiveDocUrl || linkUrl;
+    const withPage = effectivePage && !rawHref.includes('#page=') ? `${rawHref}#page=${effectivePage}` : rawHref;
+    let linkHref = sanitizeLinkUrl(withPage);
+    if (linkHref === '#') return;
+    if (
+      !/^(https?|mailto|tel):/i.test(linkHref) &&
+      !linkHref.startsWith('/') &&
+      !linkHref.startsWith('./') &&
+      !linkHref.startsWith('../') &&
+      !linkHref.startsWith('#')
+    ) {
       linkHref = 'https://' + linkHref;
     }
     const win = window.open(linkHref, '_blank', 'noopener,noreferrer');

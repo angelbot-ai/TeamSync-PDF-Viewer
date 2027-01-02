@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { parseLinkTarget, isDocumentUrl, sanitizeLinkUrl } from './linkUtils';
+import { parseLinkTarget, isDocumentUrl, sanitizeLinkUrl, sanitizeImageUrl } from './linkUtils';
 
 describe('linkUtils', () => {
   describe('isDocumentUrl', () => {
@@ -138,6 +138,9 @@ describe('linkUtils', () => {
       expect(sanitizeLinkUrl('javascript:alert(1)')).toBe('#');
       expect(sanitizeLinkUrl('JAVASCRIPT:alert(document.cookie)')).toBe('#');
       expect(sanitizeLinkUrl('  javascript:void(0)  ')).toBe('#');
+      expect(sanitizeLinkUrl('java\tscript:alert(1)')).toBe('#');
+      expect(sanitizeLinkUrl('\u0001javascript:alert(1)')).toBe('#');
+      expect(sanitizeLinkUrl('java\nscript:alert(1)')).toBe('#');
     });
 
     it('rejects data: and vbscript: URIs', () => {
@@ -167,6 +170,23 @@ describe('linkUtils', () => {
     it('handles empty or undefined inputs safely', () => {
       expect(sanitizeLinkUrl('')).toBe('#');
       expect(sanitizeLinkUrl(undefined)).toBe('#');
+    });
+  });
+
+  describe('sanitizeImageUrl', () => {
+    it('allows safe raster/vector image data URIs, blob URLs, HTTPS, and relative paths', () => {
+      expect(sanitizeImageUrl('data:image/png;base64,iVBORw0KGgo=')).toBe('data:image/png;base64,iVBORw0KGgo=');
+      expect(sanitizeImageUrl('blob:https://pdfviewer.teamsync.com/123')).toBe('blob:https://pdfviewer.teamsync.com/123');
+      expect(sanitizeImageUrl('https://cdn.example.com/sig.png')).toBe('https://cdn.example.com/sig.png');
+      expect(sanitizeImageUrl('/assets/sig.png')).toBe('/assets/sig.png');
+    });
+
+    it('rejects javascript:, data:text/html, vbscript:, and control-char bypasses', () => {
+      expect(sanitizeImageUrl('javascript:alert(1)')).toBe('');
+      expect(sanitizeImageUrl('java\tscript:alert(1)')).toBe('');
+      expect(sanitizeImageUrl('data:text/html,<script>alert(1)</script>')).toBe('');
+      expect(sanitizeImageUrl('vbscript:msgbox(1)')).toBe('');
+      expect(sanitizeImageUrl('')).toBe('');
     });
   });
 });

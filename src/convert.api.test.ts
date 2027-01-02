@@ -43,8 +43,12 @@ describe('api/convert edge function security', () => {
     it('blocks loopback IP addresses and localhost', () => {
       expect(isSafeTargetUrl('http://127.0.0.1/secret.docx', origin).safe).toBe(false);
       expect(isSafeTargetUrl('http://localhost/secret.docx', origin).safe).toBe(false);
+      expect(isSafeTargetUrl('http://localhost./secret.docx', origin).safe).toBe(false);
+      expect(isSafeTargetUrl('http://169.254.169.254./secret.docx', origin).safe).toBe(false);
       expect(isSafeTargetUrl('http://[::1]/secret.docx', origin).safe).toBe(false);
       expect(isSafeTargetUrl('http://0.0.0.0/secret.docx', origin).safe).toBe(false);
+      expect(isSafeTargetUrl('http://[0:0:0:0:0:ffff:7f00:1]/secret.docx', origin).safe).toBe(false);
+      expect(isSafeTargetUrl('https://fc2.com/doc.docx', origin).safe).toBe(true);
     });
 
     it('blocks cloud metadata endpoints and link-local addresses', () => {

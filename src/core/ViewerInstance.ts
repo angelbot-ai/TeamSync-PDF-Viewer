@@ -105,6 +105,7 @@ export class WebViewerInstance {
 
   /** Register a WebViewerInstance with an ID. */
   static registerInstance(id: string, instance: WebViewerInstance): void {
+    instance.id = id;
     WebViewerInstance.instances.set(id, instance);
   }
 

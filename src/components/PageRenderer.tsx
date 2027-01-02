@@ -8,6 +8,7 @@ import type { Redaction, WatermarkOptions, TransientHighlight } from '../core/ty
 import type { Annotation } from '../annotations/types';
 import { getRotationTransform, convertToRotatedRect, normalizeRotation } from '../utils/rotationUtils';
 import { calculateSafeRenderScale } from '../utils/zoomUtils';
+import { sanitizeImageUrl } from '../utils/linkUtils';
 import { FormFieldLayer } from './FormFieldLayer';
 import type { FormManager } from '../forms/FormManager';
 import type { FormToolType } from '../forms/types';
@@ -964,12 +965,14 @@ function PageRendererComponent({
               </g>
             );
           } else if (ann.type === 'signature' && ann.imageUrl) {
+            const safeSignatureHref = sanitizeImageUrl(ann.imageUrl);
+            if (!safeSignatureHref) return null;
             const dateStr = ann.timestamp ? new Date(ann.timestamp).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
             const signerText = ann.signer ? `Digitally signed by ${ann.signer} · ${dateStr}` : '';
             
             shape = (
               <g>
-                <image href={ann.imageUrl} x={ann.x} y={ann.y} width={ann.width} height={ann.height} preserveAspectRatio="xMidYMid meet" />
+                <image href={safeSignatureHref} x={ann.x} y={ann.y} width={ann.width} height={ann.height} preserveAspectRatio="xMidYMid meet" />
                 {signerText && (
                   <text 
                     x={(ann.x || 0) + (ann.width || 200) / 2} 

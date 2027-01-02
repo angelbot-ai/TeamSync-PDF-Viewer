@@ -5,6 +5,7 @@ import React from 'react';
 import { X, Info, ExternalLink } from 'lucide-react';
 import { VERSION } from '../version';
 import { ViewerModalPortal } from './ViewerModalPortal';
+import { sanitizeLinkUrl } from '../utils/linkUtils';
 
 interface AboutModalProps {
   onClose: () => void;
@@ -95,7 +96,7 @@ export default function AboutModal({ onClose }: AboutModalProps) {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', margin: '4px 0 0 0' }}>
               <span style={{ fontSize: '14px', color: '#6b7280' }}>Version {version}</span>
               <a
-                href={releaseUrl}
+                href={sanitizeLinkUrl(releaseUrl)}
                 target="_blank"
                 rel="noopener noreferrer"
                 style={{

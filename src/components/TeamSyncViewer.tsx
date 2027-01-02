@@ -176,10 +176,12 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
   const staticForms = formMode === 'static';
   const readonlyForms = formMode === 'readonly';
 
-  const [runtimeColorScheme, setRuntimeColorScheme] = useState<ViewerColorScheme | undefined>(propColorScheme);
-  useEffect(() => {
-    setRuntimeColorScheme(propColorScheme);
-  }, [propColorScheme]);
+  const [colorSchemeOverride, setColorSchemeOverride] = useState<{
+    base: ViewerColorScheme | undefined;
+    value: ViewerColorScheme | undefined;
+  }>({ base: propColorScheme, value: propColorScheme });
+  const runtimeColorScheme =
+    colorSchemeOverride.base === propColorScheme ? colorSchemeOverride.value : propColorScheme;
 
   const effectiveColorScheme = resolveEffectiveColorScheme(runtimeColorScheme ?? propColorScheme);
   const customizationValue = useMemo(
@@ -195,16 +197,17 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
     [theme, effectiveColorScheme, runtimeColorScheme, propColorScheme, locale, propLabels, componentSlots]
   );
 
-  const [runtimeVisibleTabs, setRuntimeVisibleTabs] = useState<ViewerTabName[] | undefined>(propTabs);
-  useEffect(() => {
-    setRuntimeVisibleTabs(propTabs);
-  }, [propTabs]);
+  const [visibleTabsOverride, setVisibleTabsOverride] = useState<{
+    base: ViewerTabName[] | undefined;
+    value: ViewerTabName[] | undefined;
+  }>({ base: propTabs, value: propTabs });
+  const runtimeVisibleTabs =
+    visibleTabsOverride.base === propTabs ? visibleTabsOverride.value : propTabs;
 
   const [disabledToolsSet, setDisabledToolsSet] = useState<Set<string>>(() => new Set());
 
   // Latest props for callbacks/bindings that must not re-subscribe on every render.
   const latest = useRef(props);
-  latest.current = props;
 
   const rootRef = useRef<HTMLDivElement>(null);
   const bus = useMemo(() => new ViewerBus(), []);
@@ -215,28 +218,31 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
     () => new FormManager(formFields || initialFormFields, formData || initialFormData, formRoles, formOptions, currentUser)
   );
   const formManager = propFormManager || internalFormManager;
-  const instanceRef = useRef<WebViewerInstance | null>(null);
-  if (!instanceRef.current) instanceRef.current = new WebViewerInstance(bus, annotationManager, id, formManager);
-  const instance = instanceRef.current;
+  const [instance] = useState(
+    () => new WebViewerInstance(bus, annotationManager, id, formManager)
+  );
   useImperativeHandle(ref, () => instance, [instance]);
 
   // Reset document-scoped state when switching documents or explicitly calling loadDocument().
   const requestedUrl = fileUrl ?? initialDoc;
-  const [docUrl, setDocUrl] = useState<string | undefined>(requestedUrl);
-  const [dynamicDocOptions, setDynamicDocOptions] = useState<LoadDocumentOptions | undefined>(undefined);
-  const [loadNonce, setLoadNonce] = useState(0);
+  const [docOverride, setDocOverride] = useState<{
+    base: string | undefined;
+    url: string | undefined;
+    options: LoadDocumentOptions | undefined;
+    nonce: number;
+  }>({ base: requestedUrl, url: requestedUrl, options: undefined, nonce: 0 });
+  const docUrl = docOverride.base === requestedUrl ? docOverride.url : requestedUrl;
+  const dynamicDocOptions = docOverride.base === requestedUrl ? docOverride.options : undefined;
+  const loadNonce = docOverride.base === requestedUrl ? docOverride.nonce : 0;
   // The URL last asked for (docUrl catches up one render later; the formMode effect needs to know at once).
   const requestedDocUrlRef = useRef(requestedUrl);
   useEffect(() => {
     requestedDocUrlRef.current = requestedUrl;
-    setDocUrl(requestedUrl);
-    setDynamicDocOptions(undefined);
   }, [requestedUrl]);
   const loadDocument = useCallback((url: string, options?: LoadDocumentOptions) => {
     requestedDocUrlRef.current = url;
-    setDocUrl(url);
-    setDynamicDocOptions(options);
-    setLoadNonce((n) => n + 1);
+    const baseUrl = latest.current.fileUrl ?? latest.current.initialDoc;
+    setDocOverride((prev) => ({ base: baseUrl, url, options, nonce: prev.nonce + 1 }));
   }, []);
 
   // Connect annotation manager and form manager for XFDF form field ingestion (F13)
@@ -348,7 +354,6 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
 
   useEffect(() => {
     if (id) {
-      instance.id = id;
       WebViewerInstance.registerInstance(id, instance);
       return () => {
         WebViewerInstance.unregisterInstance(id);
@@ -364,47 +369,51 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
 
   // ---- Office document conversion handling ---------------------------------------------------
   const officeInfo = useMemo(() => getOfficeDocumentInfo(docUrl), [docUrl]);
-  const [convertedOfficePdfUrl, setConvertedOfficePdfUrl] = useState<string | undefined>(undefined);
-  const resolvedPdfUrl = officeInfo ? convertedOfficePdfUrl : docUrl;
-  const [officeConversionState, setOfficeConversionState] = useState<
-    'idle' | 'converting' | 'converted' | 'error'
-  >(officeInfo ? 'converting' : 'idle');
-  const [officeConversionError, setOfficeConversionError] = useState<Error | null>(null);
+  const officeRequestKey = officeInfo && docUrl ? `${docUrl}#${loadNonce}` : null;
+  const [officeState, setOfficeState] = useState<{
+    key: string | null;
+    url: string | undefined;
+    status: 'idle' | 'converting' | 'converted' | 'error';
+    error: Error | null;
+  }>({ key: null, url: undefined, status: 'idle', error: null });
+
+  const resolvedPdfUrl = officeInfo
+    ? officeState.key === officeRequestKey
+      ? officeState.url
+      : undefined
+    : docUrl;
+  const officeConversionState: 'idle' | 'converting' | 'converted' | 'error' = !officeRequestKey
+    ? 'idle'
+    : officeState.key === officeRequestKey
+      ? officeState.status
+      : officeConverter
+        ? 'converting'
+        : 'error';
+  const officeConversionError =
+    officeRequestKey && officeState.key === officeRequestKey ? officeState.error : null;
 
   useEffect(() => {
-    if (!docUrl) {
-      setConvertedOfficePdfUrl(undefined);
-      setOfficeConversionState('idle');
-      setOfficeConversionError(null);
-      return;
-    }
+    if (!docUrl || !officeInfo || !officeRequestKey) return;
 
-    if (!officeInfo) {
-      // Standard PDF document: pass directly to DocumentViewer
-      setConvertedOfficePdfUrl(undefined);
-      setOfficeConversionState('idle');
-      setOfficeConversionError(null);
-      return;
-    }
+    let cancelled = false;
+    let convertedObjectUrl: string | null = null;
 
     // Office document detected
     if (!officeConverter) {
       const err = new Error(
         `Document "${officeInfo.fileName || 'document'}" is a Microsoft ${officeInfo.category} document (${officeInfo.fileType.toUpperCase()}). To view Office files, configure the 'officeConverter' prop on <TeamSyncViewer> or in WebViewer options.`
       );
-      setConvertedOfficePdfUrl(undefined);
-      setOfficeConversionState('error');
-      setOfficeConversionError(err);
-      bus.emit('officeConversionError', { fileType: officeInfo.fileType, error: err, url: docUrl });
-      latest.current.onOfficeConversionError?.({ fileType: officeInfo.fileType, error: err, url: docUrl });
-      return;
+      queueMicrotask(() => {
+        if (cancelled) return;
+        setOfficeState({ key: officeRequestKey, url: undefined, status: 'error', error: err });
+        bus.emit('officeConversionError', { fileType: officeInfo.fileType, error: err, url: docUrl });
+        latest.current.onOfficeConversionError?.({ fileType: officeInfo.fileType, error: err, url: docUrl });
+      });
+      return () => {
+        cancelled = true;
+      };
     }
 
-    let cancelled = false;
-    let convertedObjectUrl: string | null = null;
-
-    setOfficeConversionState('converting');
-    setOfficeConversionError(null);
     bus.emit('officeConverting', {
       fileType: officeInfo.fileType,
       url: docUrl,
@@ -423,8 +432,7 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
           return;
         }
         convertedObjectUrl = res.objectUrl;
-        setConvertedOfficePdfUrl(res.objectUrl);
-        setOfficeConversionState('converted');
+        setOfficeState({ key: officeRequestKey, url: res.objectUrl, status: 'converted', error: null });
         bus.emit('officeConverted', {
           fileType: officeInfo.fileType,
           url: docUrl,
@@ -439,9 +447,7 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
       .catch((err) => {
         if (cancelled) return;
         const error = err instanceof Error ? err : new Error(String(err));
-        setConvertedOfficePdfUrl(undefined);
-        setOfficeConversionState('error');
-        setOfficeConversionError(error);
+        setOfficeState({ key: officeRequestKey, url: undefined, status: 'error', error });
         bus.emit('officeConversionError', {
           fileType: officeInfo.fileType,
           error,
@@ -460,7 +466,7 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
         URL.revokeObjectURL(convertedObjectUrl);
       }
     };
-  }, [docUrl, loadNonce, officeInfo, officeConverter, bus]);
+  }, [docUrl, officeRequestKey, officeInfo, officeConverter, bus]);
 
   // ---- UI state (formerly the demo App shell) --------------------------------------------------
   const [internalActiveTab, setInternalActiveTab] = useState(controlledActiveTab || initialTab || 'View');
@@ -570,7 +576,6 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
   const activeIngestionRef = useRef<{ cancel: () => void } | null>(null);
   const pageRef = useRef({ current: 1, count: 0 });
   const docUrlRef = useRef(docUrl);
-  docUrlRef.current = docUrl;
   // The docUrl pdfDocRef was loaded for: pdfDocRef keeps the previous document until the next one loads.
   const pdfDocUrlRef = useRef<string | undefined>(undefined);
   const signedBytesRef = useRef<Uint8Array | null>(null);
@@ -582,7 +587,6 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
     return propTransientHighlights ?? internalTransientHighlights;
   }, [propTransientHighlights, internalTransientHighlights]);
   const transientHighlightsRef = useRef(transientHighlights);
-  transientHighlightsRef.current = transientHighlights;
 
   const setTransientHighlights = useCallback((highlights: TransientHighlight[]) => {
     setInternalTransientHighlights(highlights);
@@ -590,7 +594,13 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
   }, []);
 
   const activeTabRef = useRef(activeTab);
-  activeTabRef.current = activeTab;
+
+  useEffect(() => {
+    latest.current = props;
+    transientHighlightsRef.current = transientHighlights;
+    activeTabRef.current = activeTab;
+    docUrlRef.current = docUrl;
+  });
 
   useEffect(() => {
     instance._bind(
@@ -738,7 +748,7 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
         setHighlightedRoleId(d?.roleId ?? null);
       }),
       bus.on<{ tabs?: ViewerTabName[] }>('action-set-visible-tabs', (d) => {
-        setRuntimeVisibleTabs(d?.tabs);
+        setVisibleTabsOverride({ base: latest.current.tabs, value: d?.tabs });
       }),
       bus.on<{ tools?: string[] }>('action-disable-tools', (d) => {
         if (!Array.isArray(d?.tools)) return;
@@ -757,7 +767,9 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
         });
       }),
       bus.on<{ colorScheme?: ViewerColorScheme }>('action-set-color-scheme', (d) => {
-        if (d?.colorScheme) setRuntimeColorScheme(d.colorScheme);
+        if (d?.colorScheme) {
+          setColorSchemeOverride({ base: latest.current.colorScheme, value: d.colorScheme });
+        }
       }),
     ];
     return () => offs.forEach((off) => off());
@@ -1198,7 +1210,14 @@ export const TeamSyncViewer = React.forwardRef<WebViewerInstance, TeamSyncViewer
                 fileType={officeInfo.fileType}
                 fileName={officeInfo.fileName}
                 error={officeConversionError}
-                onRetry={() => setLoadNonce((n) => n + 1)}
+                onRetry={() =>
+                  setDocOverride((prev) => ({
+                    base: requestedUrl,
+                    url: docUrl,
+                    options: dynamicDocOptions,
+                    nonce: prev.nonce + 1,
+                  }))
+                }
               />
             )}
             <DocumentViewer

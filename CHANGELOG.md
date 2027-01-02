@@ -2,6 +2,20 @@
 
 All notable changes to `teamsync-pdf-viewer` are documented here.
 
+## [2.6.1] — 2027-01-03
+
+### Security Hardening & Dependency Fixes
+- **Dependency Vulnerability Resolution**:
+  - Resolved `semver` moderate ReDoS vulnerability (`GHSA-rfgr-cjwv-66j6`) via `npm audit fix` and updated minor/patch packages (`lucide-react`, `@vitejs/plugin-react`, `vite`, `vitest`, `jsdom`, `oxlint`, `@arethetypeswrong/cli`, `@types/node`, `@types/react`) with `npm audit` passing at `0` vulnerabilities.
+- **URL, Image & Demo Bootstrap Hardening**:
+  - Updated `sanitizeLinkUrl()` and exported `sanitizeImageUrl()` in [src/utils/linkUtils.ts](src/utils/linkUtils.ts) to strip ASCII control characters and embedded whitespace before scheme validation, blocking control-character `java\tscript:` bypasses, and applied them to `DocumentViewer.handleLinkClick()`, `AboutModal`, `PageRenderer`, `FormFieldLayer`, and `main.tsx` (`?file=` / `?doc=` query parameters).
+  - Replaced `.innerHTML` usage in [src/demo/main.tsx](src/demo/main.tsx) with DOM `textContent` node creation, rejected unsafe schemes in [public/webviewer.js](public/webviewer.js) `options.path`, and rejected `INIT` messages from opaque `'null'` origins unless explicitly allowed in `allowedOrigins`.
+- **Edge Converter SSRF & Response Hardening**:
+  - Hardened `isSafeTargetUrl()` in [api/convert.ts](api/convert.ts) to strip trailing FQDN dots (e.g. `localhost.`), block reserved/multicast IPv4 and IPv6 ranges accurately without false-blocking public domains starting with `fc`/`fd`, sanitize `Content-Disposition` filenames, and whitelist allowed `POST` conversion fields.
+- **HTTP Security Headers & Lint Compliance**:
+  - Added `Content-Security-Policy`, `X-Frame-Options: SAMEORIGIN`, and `Cross-Origin-Opener-Policy: same-origin` in [vercel.json](vercel.json).
+  - Resolved all new `oxlint@1.100.0` React Compiler and `no-control-regex` warnings (`0` warnings, `0` errors).
+
 ## [2.6.0] — 2026-12-16
 
 ### Form Engine, Export Integrity & Customizability Release

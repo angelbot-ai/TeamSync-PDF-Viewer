@@ -166,8 +166,11 @@ describe('Feedback fixes — UI Components, Viewer Lifecycle & Customization', (
     });
     await flushMicrotasks();
 
+    await vi.waitFor(async () => {
+      await flushMicrotasks(2);
+      expect(readyEvents).toEqual([{ source: 'pdf', count: 0 }]);
+    });
     await expect(fm.whenReady()).resolves.toBeUndefined();
-    expect(readyEvents).toEqual([{ source: 'pdf', count: 0 }]);
 
     // Now switch document with fields present -> host fields shouldn't leak from old doc when doc switches
     extractBehavior = 'fields';
@@ -184,8 +187,11 @@ describe('Feedback fixes — UI Components, Viewer Lifecycle & Customization', (
     });
     await flushMicrotasks();
 
-    expect(fm.getFields().map((f) => f.name)).toEqual(['docA_name']);
-    expect(readyEvents[readyEvents.length - 1]).toEqual({ source: 'pdf', count: 1 });
+    await vi.waitFor(async () => {
+      await flushMicrotasks(2);
+      expect(fm.getFields().map((f) => f.name)).toEqual(['docA_name']);
+      expect(readyEvents[readyEvents.length - 1]).toEqual({ source: 'pdf', count: 1 });
+    });
   });
 
   it('#8 + #27: fires onReady under React StrictMode and does not snap back after leaving initialTab', async () => {
